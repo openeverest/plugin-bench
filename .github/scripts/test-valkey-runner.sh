@@ -266,7 +266,7 @@ expect_empty_database plaintext
 acl_result=$(timeout -k 3s 8s docker exec -e REDISCLI_AUTH="$database_password" "$database_id" \
   valkey-cli --raw --tls --cacert /certs/ca.crt -h valkey-test -p 6379 \
   --user default --no-auth-warning ACL SETUSER "$restricted_user" reset on \
-  ">$restricted_password" '~plugin-bench:*' +info +role +select +set +setex +get +exists +unlink)
+  ">$restricted_password" '~plugin-bench:*' +info +role '+cluster|slots' +select +set +setex +get +exists +unlink)
 if [[ "$acl_result" != OK ]]; then
   echo "Could not configure the restricted Valkey test user" >&2
   exit 1
@@ -369,7 +369,8 @@ if grep -Fxq 'Valkey benchmark: seeding' "$log_file"; then
   exit 1
 fi
 
-# One cluster-enabled node is enough to exercise the startup check.
+# One cluster-enabled node exercises both outcomes: rejected while it owns no
+# hash slots, then benchmarked once it owns all of them as a single shard.
 timeout -k 3s 8s docker exec -d "$database_id" valkey-server \
   --port 6381 --cluster-enabled yes --cluster-config-file /tmp/benchmark-cluster.conf \
   --save "" --requirepass "$database_password"
@@ -382,9 +383,31 @@ until [[ $(timeout -k 2s 5s docker exec -e REDISCLI_AUTH="$database_password" "$
   fi
   sleep 1
 done
-expect_failure cluster-mode 'Valkey cluster mode is not supported' \
+expect_failure cluster-unassigned-slots 'Valkey cluster does not have all hash slots assigned' \
   -e VALKEY_PORT=6381 -e VALKEY_TLS=false -e VALKEY_TLS_CA=
 if grep -Fxq 'Valkey benchmark: seeding' "$log_file"; then
-  echo "Runner started seeding against a Valkey cluster node" >&2
+  echo "Runner started seeding against a Valkey cluster node without hash slots" >&2
+  exit 1
+fi
+
+cluster_cli() {
+  timeout -k 2s 5s docker exec -e REDISCLI_AUTH="$database_password" "$database_id" \
+    valkey-cli --raw -p 6381 --no-auth-warning "$@"
+}
+if [[ $(cluster_cli CLUSTER ADDSLOTSRANGE 0 16383) != OK ]]; then
+  echo "Could not assign every hash slot to the Valkey cluster node" >&2
+  exit 1
+fi
+deadline=$((SECONDS + 30))
+until cluster_cli CLUSTER INFO 2>/dev/null | grep -Fq 'cluster_state:ok'; do
+  if (( SECONDS >= deadline )); then
+    echo "Single-shard Valkey cluster did not reach cluster_state:ok" >&2
+    exit 1
+  fi
+  sleep 1
+done
+expect_success single-shard-cluster -e VALKEY_PORT=6381 -e VALKEY_TLS=false -e VALKEY_TLS_CA=
+if [[ $(cluster_cli DBSIZE) != 0 ]]; then
+  echo "Expected no benchmark keys after single-shard-cluster" >&2
   exit 1
 fi
