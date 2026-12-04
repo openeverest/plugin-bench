@@ -17,7 +17,9 @@ type workloadArgs struct {
 
 // newWorkloadArgs allocates one key range for both Memtier invocations.
 func newWorkloadArgs(c config, resultPath string) workloadArgs {
-	prefix := "plugin-bench:" + rand.Text() + ":"
+	// Valkey hashes only the {tag} part, so every key of a run shares one
+	// cluster slot and batched EXISTS and UNLINK avoid CROSSSLOT errors.
+	prefix := "plugin-bench:{" + rand.Text() + "}:"
 	common := []string{
 		"--protocol=redis",
 		"--select-db=0",
