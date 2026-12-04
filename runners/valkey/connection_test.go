@@ -178,3 +178,68 @@ func TestVerifySeed(t *testing.T) {
 		})
 	}
 }
+
+func TestPreflightClusterTopology(t *testing.T) {
+	const (
+		infoRequest  = "*2\r\n$4\r\nINFO\r\n$7\r\ncluster\r\n"
+		slotsRequest = "*2\r\n$7\r\nCLUSTER\r\n$5\r\nSLOTS\r\n"
+		roleRequest  = "*1\r\n$4\r\nROLE\r\n"
+		nodeID       = "0123456789abcdef0123456789abcdef01234567"
+		primaryRole  = "*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n"
+		replicaRole  = "*5\r\n$5\r\nslave\r\n$8\r\n10.0.0.1\r\n:6379\r\n$9\r\nconnected\r\n:0\r\n"
+	)
+	info := func(enabled string) string {
+		body := "# Cluster\r\ncluster_enabled:" + enabled
+		return fmt.Sprintf("$%d\r\n%s\r\n", len(body), body)
+	}
+	node := "*3\r\n$8\r\n10.0.0.1\r\n:6379\r\n$40\r\n" + nodeID + "\r\n"
+	slotRange := func(start, end int) string {
+		return fmt.Sprintf("*3\r\n:%d\r\n:%d\r\n%s", start, end, node)
+	}
+	fullSlots := "*1\r\n" + slotRange(0, 16383)
+	const (
+		multipleShards = "Valkey cluster has more than one shard. Use a single-shard (replication) instance"
+		unassigned     = "Valkey cluster does not have all hash slots assigned"
+		unverified     = "could not verify Valkey cluster slots"
+	)
+	auth := respExchange{testAuthRequest, "+OK\r\n"}
+	for _, tc := range []struct {
+		name      string
+		exchanges []respExchange
+		wantError string
+	}{
+		{name: "standalone primary", exchanges: []respExchange{auth, {infoRequest, info("0")}, {roleRequest, primaryRole}}},
+		{name: "single shard primary", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots}, {roleRequest, primaryRole}}},
+		{name: "single shard primary with replica entry", exchanges: []respExchange{auth, {infoRequest, info("1")},
+			{slotsRequest, "*1\r\n*4\r\n:0\r\n:16383\r\n" + node + node}, {roleRequest, primaryRole}}},
+		{name: "single shard replica", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots}, {roleRequest, replicaRole}},
+			wantError: "Valkey endpoint is a replica. Use the writable primary endpoint"},
+		{name: "two shards", exchanges: []respExchange{auth, {infoRequest, info("1")},
+			{slotsRequest, "*2\r\n" + slotRange(0, 8191) + slotRange(8192, 16383)}}, wantError: multipleShards},
+		{name: "split ranges on one node", exchanges: []respExchange{auth, {infoRequest, info("1")},
+			{slotsRequest, "*2\r\n" + slotRange(0, 5000) + slotRange(5001, 16383)}}, wantError: multipleShards},
+		{name: "no slots", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, "*0\r\n"}}, wantError: unassigned},
+		{name: "partial range", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, "*1\r\n" + slotRange(0, 100)}}, wantError: unassigned},
+		{name: "no permission", exchanges: []respExchange{auth, {infoRequest, info("1")},
+			{slotsRequest, "-NOPERM User has no permissions to run the 'cluster|slots' command\r\n"}},
+			wantError: "Valkey benchmark user must have permission to run CLUSTER SLOTS"},
+		{name: "oversized range count", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, "*99999\r\n"}}, wantError: unverified},
+		{name: "oversized node field", exchanges: []respExchange{auth, {infoRequest, info("1")},
+			{slotsRequest, "*1\r\n*3\r\n:0\r\n:16383\r\n*1\r\n$99999\r\n"}}, wantError: unverified},
+		{name: "truncated reply", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, "*1\r\n*3\r\n:0\r\n"}}, wantError: unverified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint := serveRESP(t, tc.exchanges...)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			err := endpoint.preflight(ctx)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("expected preflight to pass, got %v", err)
+				}
+			} else if err == nil || err.Error() != tc.wantError {
+				t.Fatalf("expected %q, got %v", tc.wantError, err)
+			}
+		})
+	}
+}
