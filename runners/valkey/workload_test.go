@@ -10,8 +10,12 @@ func TestNewWorkloadArgs(t *testing.T) {
 	c := config{keyCount: 750, valueSizeBytes: 128, threads: 4, clientsPerThread: 6, durationSeconds: 45}
 	const resultPath = "/tmp/valkey test/results.json"
 	got := newWorkloadArgs(c, resultPath)
-	if !strings.HasPrefix(got.prefix, "plugin-bench:") || !strings.HasSuffix(got.prefix, ":") || got.prefix == "plugin-bench:" {
-		t.Fatalf("unexpected benchmark key prefix %q", got.prefix)
+	// A hash tag keeps every key of a run in one cluster slot, so batched
+	// EXISTS and UNLINK do not fail with CROSSSLOT on a single-shard cluster.
+	tag, hasPrefix := strings.CutPrefix(got.prefix, "plugin-bench:{")
+	tag, hasSuffix := strings.CutSuffix(tag, "}:")
+	if !hasPrefix || !hasSuffix || tag == "" || strings.ContainsAny(tag, "{}:") {
+		t.Fatalf("benchmark key prefix %q must be plugin-bench:{<tag>}:", got.prefix)
 	}
 	if next := newWorkloadArgs(c, resultPath); next.prefix == got.prefix {
 		t.Fatal("two runs share a benchmark key prefix")
