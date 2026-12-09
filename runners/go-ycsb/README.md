@@ -8,6 +8,50 @@ A different URI database is ignored by this upstream version. Wrapper configurat
 rejects that setting. The runner relies on upstream connection checks and
 load/run operation-error detection to report inaccessible targets.
 
+## Plugin Bench usage
+
+Plugin Bench runs this image as the `go-ycsb` driver for the
+`percona-server-mongodb` provider. It is enabled by default in Helm and uses
+the runner image from the matching release. Tilt supplies a locally built image
+for development.
+
+### API request
+
+Submit this body to `POST /api/runs` with caller authorization:
+
+```json
+{
+  "target": {"k8sCluster": "main", "namespace": "default", "instance": "my-mongodb"},
+  "database": "ycsb",
+  "driver": "go-ycsb",
+  "options": {"collection": "benchmark_records", "recordCount": 1000, "operationCount": 2000, "threads": 2, "initialize": true}
+}
+```
+
+The target must report type `mongodb` and supply a `mongodb://` URI. Only the
+`ycsb` database is supported by the pinned upstream tool: omit `database` or
+set it to `ycsb`; other names are rejected. The backend preserves authentication,
+including provider URIs using `/admin`, while targeting `ycsb`. The supplied
+account needs read/write access to `ycsb`. For TLS instances, a provider CA
+published as `ca.crt` in the connection details is passed to the runner to
+verify the server certificate.
+
+Workload A uses equal reads and updates. Set `initialize=true` to load a fresh,
+disposable collection; reloading existing keys fails. To reuse it, set
+`initialize=false` and keep the collection and record count unchanged. Job cleanup
+leaves the data in MongoDB; drop the collection separately when finished.
+Poll `GET /api/runs/{id}` for logs and optional `ops_per_second` (`ops/s`) and
+`latency_avg` (`ms`).
+
+### Benchmark tab
+
+The tab fixes Database to the read-only value `ycsb`. It starts with collection
+`usertable`, 10,000 records, 20,000 operations, one thread, and **Load benchmark data**
+checked. Use a fresh disposable collection for loading; to reuse it, turn loading
+off and keep Collection and Records matched to the dataset. Operations controls
+work performed, subject to the overall execution timeout. MongoDB can create the
+database/collection during loading, and Job cleanup leaves the data intact.
+
 ## Runner configuration
 
 | Environment variable | Default |

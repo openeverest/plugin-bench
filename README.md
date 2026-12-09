@@ -1,140 +1,44 @@
 # OpenEverest Plugin Bench
 
-OpenEverest Plugin Bench runs PostgreSQL (pgbench), MySQL (Sysbench), MongoDB (go-ycsb),
-Valkey (Memtier), and PostgreSQL/MySQL HammerDB TPROC-C benchmarks as temporary Kubernetes Jobs from the
-database cluster tab or backend API. All drivers are enabled by default in the Helm chart.
+Plugin Bench is an OpenEverest plugin that benchmarks database instances. Start
+a run from an instance's **Performance Benchmark** tab or through the backend
+API. Each run executes as a temporary Kubernetes Job, and its settings, logs,
+and metrics are kept as run history.
 
-> **MVP complete:** The PostgreSQL pgbench workflow supports configuring,
-> launching, and inspecting benchmark runs.
+## Supported benchmarks
+
+All drivers are enabled by default in the Helm chart. Each driver's README
+covers its options, defaults, and dataset reuse rules.
+
+| Driver | Tool and workload | Metrics | Data on the target | Details |
+| --- | --- | --- | --- | --- |
+| `pgbench` | pgbench, built-in TPC-B-like script | `tps`, `latency_avg` | Initialization drops and recreates pgbench tables. | [pgbench runner](runners/pgbench/README.md#plugin-bench-usage) |
+| `sysbench` | Sysbench `oltp_read_write` (MySQL) | `tps`, `latency_avg` | Preparation creates tables; they remain after the run. | [Sysbench runner](runners/sysbench/README.md#plugin-bench-usage) |
+| `mariadb` | Sysbench `oltp_read_write` (MariaDB) | `tps`, `latency_avg` | Same as Sysbench. | [Sysbench runner](runners/sysbench/README.md#mariadb) |
+| `go-ycsb` | go-ycsb Workload A (MongoDB) | `ops_per_second`, `latency_avg` | Loading fills a collection in `ycsb`; it remains after the run. | [go-ycsb runner](runners/go-ycsb/README.md#plugin-bench-usage) |
+| `hammerdb` | HammerDB TPROC-C (PostgreSQL, MySQL) | `nopm`, `tpm`, average latency per transaction type | Schema build needs an existing, empty database. | [HammerDB runner](runners/hammerdb/README.md#plugin-bench-usage) |
+| `valkey` | Memtier, 90% GET and 10% SET | `ops_per_second`, GET/SET rates, `latency_avg`, `latency_p95`, `latency_p99` | Seeds keys under a per-run prefix and removes them afterwards. | [Valkey runner](runners/valkey/README.md#plugin-bench-usage) |
+
+TPM from HammerDB is not comparable with pgbench or Sysbench TPS.
 
 ## How it works
 
 The plugin backend coordinates a benchmark run:
 
 1. Resolve authorized connection details for the selected instance through the
-   OpenEverest API.
+   OpenEverest API, using the caller's permissions.
 2. Pick the database: the one entered in the form, otherwise the instance's
    default database (the provider's `database` connection key, or the database
-   in its connection URI). The go-ycsb driver supports only the `ycsb` database.
-3. Select the requested driver, validate its options and connection details,
-   and create a temporary Secret containing its password or connection URI.
-4. Create a Kubernetes Job using the configured driver image and prepared settings.
+   in its connection URI). go-ycsb uses only `ycsb`, and Valkey only `0`.
+3. Validate the driver's options and connection details, and create a temporary
+   Secret containing the password, connection URI, or TLS material.
+4. Create a Kubernetes Job with the driver's runner image and settings.
 5. Wait for the Job and collect the runner logs and optional structured metrics.
-6. Delete the Job and temporary Secret.
+6. Delete the Job and the temporary Secret.
 
-The benchmark tab is built with MUI and themed from the host through
-`@openeverest/plugin-theme`.
-The backend uses a shared driver interface with pgbench, Sysbench, go-ycsb, HammerDB, and Valkey implementations.
-Additional benchmark tools can supply their own option validation and workload
-preparation while sharing the Kubernetes execution lifecycle.
+## Using the benchmark tab
 
-### Backend API and results
-
-New clients submit `driver` and a driver-specific `options` object to
-`POST /api/runs`. Target, database, resources, and node affinity remain shared
-request fields. The driver applies defaults, validates options, and records the
-effective configuration and configured runner image for later inspection.
-
-`GET /api/runs/{id}` returns status, effective settings, bounded log output, and
-optional numeric metrics. Access requires authorization for the stored target.
-Missing or invalid metrics do not turn a successful benchmark into a failed run.
-The frontend submits the explicit driver/options envelope and displays these
-effective settings and metrics.
-
-`GET /api/runs?k8sCluster=…&namespace=…&instance=…` lists one instance's runs,
-newest first. `limit` is optional (default 20, maximum 100). The caller's access
-to the instance is verified through OpenEverest before history is read. Entries
-contain status, timestamps, effective settings, metrics, and errors but omit
-runner output; fetch a single run for its logs. Both run responses include the
-target's `databaseType` as reported by OpenEverest.
-
-`GET /api/status` returns generic backend readiness with `status`, `runnerReady`,
-`storage` (`ephemeral` for in-memory history, `postgresql` when persistent),
-`message`, and a sorted `drivers` array of enabled driver IDs, such as
-`["go-ycsb", "hammerdb", "pgbench", "sysbench", "valkey"]`. Disabled drivers are excluded. The former PostgreSQL-only
-`database` field has been removed. This endpoint does not test database
-connectivity or runner-image availability.
-
-See [the request and runner result contracts](docs/runner-result-contract.md)
-for payloads, defaults, compatibility, and metrics transport details.
-
-### MySQL benchmarks through the API
-
-Sysbench is enabled by default in Helm. Submit an explicit `driver: "sysbench"`
-with the OpenEverest target and Sysbench options to `POST /api/runs`:
-
-```json
-{
-  "target": {"k8sCluster": "main", "namespace": "default", "instance": "my-mysql"},
-  "database": "sbtest",
-  "driver": "sysbench",
-  "options": {"durationSeconds": 5, "threads": 2, "tables": 1, "tableSize": 1000, "initialize": true}
-}
-```
-
-The target must report database type `mysql`; its database and account must
-already exist. Poll `GET /api/runs/{id}` with the accepted ID and caller
-authorization. See the [request contract](docs/runner-result-contract.md#sysbench-mysql-requests)
-for defaults and connection rules, and the [runner README](runners/sysbench/README.md)
-for standalone usage and table cleanup.
-
-### MongoDB benchmarks through the API
-
-go-ycsb is enabled by default in Helm and uses the runner image from the matching
-release. Tilt supplies a locally built image for development.
-Submit this body to `POST /api/runs` with caller authorization:
-
-```json
-{
-  "target": {"k8sCluster": "main", "namespace": "default", "instance": "my-mongodb"},
-  "database": "ycsb",
-  "driver": "go-ycsb",
-  "options": {"collection": "benchmark_records", "recordCount": 1000, "operationCount": 2000, "threads": 2, "initialize": true}
-}
-```
-
-The target must report type `mongodb` and supply a `mongodb://` URI. Only the
-`ycsb` database is supported by the pinned upstream tool: omit `database` or
-set it to `ycsb`; other names are rejected. The backend preserves authentication,
-including provider URIs using `/admin`, while targeting `ycsb`. The supplied
-account needs read/write access to `ycsb`. For TLS instances, a provider CA
-published as `ca.crt` in the connection details is passed to the runner to
-verify the server certificate.
-
-Workload A uses equal reads and updates. Set `initialize=true` to load a fresh,
-disposable collection; reloading existing keys fails. To reuse it, set
-`initialize=false` and keep the collection and record count unchanged. Job cleanup
-leaves the data in MongoDB; drop the collection separately when finished.
-Poll `GET /api/runs/{id}` for logs and optional `ops_per_second` (`ops/s`) and
-`latency_avg` (`ms`). See the [runner reference](runners/go-ycsb/README.md)
-for defaults.
-
-### HammerDB through the API
-
-Send `driver: "hammerdb"` with TPROC-C options for an authorized PostgreSQL or
-MySQL target. See the
-[HammerDB request contract](docs/runner-result-contract.md#hammerdb-requests)
-for an example and setup requirements.
-
-### Valkey through the API
-
-Send `POST /api/runs` with your OpenEverest bearer token and a writable,
-single-shard Valkey primary as the target. The database defaults to `0`.
-
-```json
-{
-  "target": {"k8sCluster": "local", "namespace": "default", "instance": "valkey-bench"},
-  "driver": "valkey",
-  "database": "0",
-  "options": {"duration": 5, "threads": 1, "clientsPerThread": 2, "keyCount": 100, "valueSize": 256}
-}
-```
-
-For TLS, OpenEverest must supply `ca.crt` and, for mutual TLS, both `tls.crt`
-and `tls.key`. Poll `GET /api/runs/{id}` for metrics and logs. See the
-[Valkey runner reference](runners/valkey/README.md) for workload limits and ACLs.
-
-### Using the benchmark tab
+### Find an instance
 
 Open **Performance Benchmark** in the sidebar to list accessible instances in
 the host's current Kubernetes cluster. Only providers supported by an enabled
@@ -153,60 +57,31 @@ which drivers are offered; the first one is preselected:
 | `percona-server-mongodb` | go-ycsb |
 | `valkey` | Memtier (Valkey) |
 
-The tab checks `/api/status` and only offers drivers enabled on the backend.
-If none are enabled for the provider, run lookup remains available.
+The tab checks `/api/status` and only offers drivers enabled on the
+backend. If none are enabled for the provider, run lookup remains available.
+
+### Shared settings
 
 Database, **Job resources**, and **Job placement** are shared settings. For SQL
 drivers, a blank database uses the instance default when available; otherwise
 enter an existing database name. Use a disposable benchmark database.
-For both `percona-server-mysql` and PXC (`percona-xtradb-cluster`), a database name
-is required because neither provider supplies a default. Create the database
-before starting the benchmark; table preparation does not create it.
 
-**pgbench** starts with 30 seconds, one client/thread, scale 1, and initialization
-enabled. Initialization drops and recreates pgbench tables. When reusing tables,
-scale is disabled and displayed as **From existing tables** in the run result.
+For both `percona-server-mysql` and PXC (`percona-xtradb-cluster`), a database
+name is required because neither provider supplies a default. Create the
+database before starting the benchmark; table preparation does not create it.
 
-**Sysbench** starts with 30 seconds, one thread, one table, 10,000 rows per table,
-and preparation on. It runs `oltp_read_write`. **Prepare Sysbench tables** creates
-a fresh dataset; existing table names cause preparation to fail. To reuse
-tables, turn preparation off and match **Tables** and **Rows per table** to the
-existing dataset. Tables remain after Job cleanup. Sysbench must be enabled with
-an accessible runner image; see [Driver configuration](#driver-configuration).
-Sysbench connects without TLS, even when the provider reports TLS enabled
-(the MariaDB provider enables TLS by default but does not require it). Targets
-that require encrypted connections are not supported until TLS support is
-added to the runner.
+**Job placement** adds node-affinity rules for a single run on top of the
+deployment's node selector; see [Runner placement](#runner-placement).
 
-MariaDB instances from OpenEverest's `mariadb` provider use the **Sysbench
-(MariaDB)** driver (`driver: "mariadb"`; the provider reports database type
-`mysql`). It uses the same Sysbench workload, options, and runner image as
-MySQL. Database is optional: the request value is used first, then the provider
-details, then the connection URI (`everest` for the MariaDB provider). It
-requires separate host, port, username, and password fields; URI-only
-credentials and custom CA certificates are not supported.
+Each driver's options, defaults, and dataset reuse rules are described in its
+runner README:
+[pgbench](runners/pgbench/README.md#plugin-bench-usage),
+[Sysbench and MariaDB](runners/sysbench/README.md#plugin-bench-usage),
+[go-ycsb](runners/go-ycsb/README.md#plugin-bench-usage),
+[HammerDB](runners/hammerdb/README.md#plugin-bench-usage), and
+[Valkey](runners/valkey/README.md#plugin-bench-usage).
 
-**HammerDB** runs TPROC-C and starts with one warehouse, one virtual user,
-no ramp-up, a one-minute measurement, and **Build TPROC-C schema** checked.
-Ramp-up and duration are whole minutes; virtual users cannot exceed warehouses.
-Building the schema requires an existing, empty database; to reuse a dataset,
-turn the build off and keep **Warehouses** matched to it. Database names may
-contain only letters, digits, underscores, hyphens, and dots. For the MySQL
-providers a database name is required. Results report `nopm` (orders/min),
-`tpm` (tx/min), and average latencies per transaction type; TPM is not
-comparable with pgbench or Sysbench TPS. Schema build, ramp-up, and measurement
-count against `drivers.hammerdb.executionTimeout` (default `30m`). See the
-[runner reference](runners/hammerdb/README.md#database-setup-and-execution) for
-account permissions and PostgreSQL password restrictions.
-
-**go-ycsb** fixes Database to the read-only value `ycsb`. It starts with collection
-`usertable`, 10,000 records, 20,000 operations, one thread, and **Load benchmark data**
-checked. Workload A performs equal reads and updates. Use a fresh disposable
-collection for loading; to reuse it, turn loading off and keep Collection and
-Records matched to the dataset. Operations controls work performed, subject to
-the overall execution timeout. The account needs read/write access to `ycsb`;
-MongoDB can create the database/collection during loading, and Job cleanup leaves
-the data intact.
+### Results
 
 Each accepted run has its own card and polls for status every two seconds until
 completion. Completed cards show the driver, configured runner image, effective
@@ -214,6 +89,8 @@ options, and a metrics table. **Raw logs** expands the captured output; a
 **Truncated** badge identifies output that reached the backend limit. Missing or
 invalid metrics show **Structured metrics unavailable** while preserving the
 run's status and logs. Failed runs show their error alongside any available results.
+
+### History and lookup
 
 **History** lists the instance's 20 most recent runs, newest first, with the
 tool, status, duration, and metrics (or the error of a failed run). It reloads
@@ -226,49 +103,83 @@ Use **Look up a benchmark run** to retrieve a stored run by ID. Looking up an
 already displayed ID does not add a duplicate card. Records remain subject to the
 configured [run history storage](#run-history-storage).
 
-### Runner placement
+## Backend API
 
-Administrators can pin every runner Job to specific nodes, such as a tainted,
-dedicated benchmark node pool, with `runner.nodeSelector` and `runner.tolerations`
-in Helm:
+All endpoints require an OpenEverest bearer token. The backend checks the
+caller's access to the target instance through OpenEverest.
 
-```yaml
-runner:
-  nodeSelector:
-    node-role/benchmark: "true"
-  tolerations:
-    - key: dedicated
-      operator: Equal
-      value: benchmark
-      effect: NoSchedule
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/runs` | Start a benchmark run. |
+| `GET /api/runs/{id}` | Read one run's status, settings, logs, and metrics. |
+| `GET /api/runs?k8sCluster=…&namespace=…&instance=…` | List one instance's recent runs. |
+| `GET /api/status` | Report backend readiness and enabled drivers. |
+
+A run request names the target, the driver, and the driver's options. Resources
+and node affinity are optional shared fields:
+
+```json
+{
+  "target": {"k8sCluster": "main", "namespace": "default", "instance": "my-postgres"},
+  "database": "bench",
+  "driver": "pgbench",
+  "options": {"durationSeconds": 60, "clients": 4, "threads": 2, "scale": 1, "initialize": false}
+}
 ```
 
-Invalid values stop the backend at startup. Users can additionally require node
-labels for a single run under **Job placement** in the UI. Those rules are sent as
-`nodeAffinity` and apply on top of the deployment's node selector, so a node must
-satisfy both.
+### Start a run
 
-### Scheduling failures
+New clients submit `driver` and a driver-specific `options` object to
+`POST /api/runs`. Target, database, resources, and node affinity remain shared
+request fields. The driver applies defaults, validates options, and records the
+effective configuration and configured runner image for later inspection.
 
-While waiting for a Job, the coordinator checks the runner Pod's scheduling
-condition. If the same Pod is continuously observed as `PodScheduled=False` with
-reason `Unschedulable` for `runner.schedulingGracePeriod` (default `2m`, or
-`BENCHMARK_SCHEDULING_GRACE_PERIOD`), the run fails and its Job and temporary
-credential Secret are cleaned up. Users see a generic "could not be scheduled"
-message; the scheduler's explanation, which reveals node counts and taints, is
-written to the backend log.
+Request examples and option rules for each driver:
 
-The grace period starts at the first observation of scheduler rejection, not at
-submission. Scheduling recovery, Pod replacement, or a gap in scheduling
-observations resets it. It does not limit benchmark runtime or image downloading.
-Choose a period that allows enough time for autoscalers to provision nodes, or
-set `"0"` to disable early failure and skip the extra Pod lookup on each Job poll.
+- pgbench: [request contract](docs/runner-result-contract.md#request-and-effective-settings)
+- Sysbench and MariaDB: [Sysbench runner](runners/sysbench/README.md#api-request)
+- go-ycsb: [go-ycsb runner](runners/go-ycsb/README.md#api-request)
+- HammerDB: [HammerDB request contract](docs/runner-result-contract.md#hammerdb-requests)
+- Valkey: [Valkey runner](runners/valkey/README.md#api-request)
 
-`BENCHMARK_EXECUTION_TIMEOUT` (default `5m`) bounds the whole run, including
-scheduling, image startup, connection setup, and table preparation. The duration
-option limits only the measured benchmark phase.
+### Read a run
+
+`GET /api/runs/{id}` returns status, effective settings, bounded log output, and
+optional numeric metrics. Access requires authorization for the stored target.
+Missing or invalid metrics do not turn a successful benchmark into a failed run.
+The frontend submits the explicit driver/options envelope and displays these
+effective settings and metrics.
+
+### List an instance's runs
+
+`GET /api/runs?k8sCluster=…&namespace=…&instance=…` lists one instance's runs,
+newest first. `limit` is optional (default 20, maximum 100). The caller's access
+to the instance is verified through OpenEverest before history is read. Entries
+contain status, timestamps, effective settings, metrics, and errors but omit
+runner output; fetch a single run for its logs. Both run responses include the
+target's `databaseType` as reported by OpenEverest.
+
+### Backend status
+
+`GET /api/status` returns generic backend readiness with `status`, `runnerReady`,
+`storage` (`ephemeral` for in-memory history, `postgresql` when persistent),
+`message`, and a sorted `drivers` array of enabled driver IDs, such as
+`["go-ycsb", "hammerdb", "pgbench", "sysbench", "valkey"]`. Disabled drivers are
+excluded. The former PostgreSQL-only `database` field has been removed. This
+endpoint does not test database connectivity or runner-image availability.
+
+See [the request and runner result contracts](docs/runner-result-contract.md)
+for payloads, defaults, compatibility, and metrics transport details.
 
 ## Requirements
+
+An OpenEverest installation and a provider for the selected database type are
+required when running the plugin in a cluster.
+
+The backend Pod and runner Jobs meet the `restricted` Pod Security Standard.
+Images use numeric non-root users and no Pod sets fixed UIDs, GIDs or
+`fsGroup`, so OpenShift's default `restricted-v2` SCC can assign IDs from the
+namespace range. Runner images write only to `/tmp`.
 
 For local development, install:
 
@@ -280,111 +191,12 @@ For local development, install:
 - Go
 - Node.js and npm
 
-An OpenEverest installation and a provider for the selected database type are
-required when running the plugin in a cluster. Sysbench matches database type
-`mysql`; the MariaDB driver matches the `mariadb` provider and uses the same runner image. A
-live benchmark against a PXC (`percona-xtradb-cluster`) instance has been
-verified. The Sysbench runner has been verified against MySQL 8.4 on Linux/ARM64
-and exercised locally against MariaDB 11.4.13.
+## Configuration
 
-The backend Pod and runner Jobs meet the `restricted` Pod Security Standard.
-Images use numeric non-root users and no Pod sets fixed UIDs, GIDs or
-`fsGroup`, so OpenShift's default `restricted-v2` SCC can assign IDs from the
-namespace range. Runner images write only to `/tmp`.
+Helm values configure the benchmark drivers, run timeouts, runner placement,
+and run history storage.
 
-## Local development
-
-Create the development cluster and start the Tilt environment:
-
-```bash
-make dev-up
-```
-
-If the cluster already exists, run:
-
-```bash
-tilt up -f dev/Tiltfile
-```
-
-Tilt builds the frontend, backend image, and pgbench, Sysbench, go-ycsb, HammerDB, and Valkey runner
-images. It injects each runner's repository and tag
-through `drivers.<id>.image.repository` and `drivers.<id>.image.tag`. Runner images
-are used when the coordinator starts benchmark Jobs; no published runner image
-is needed for this flow.
-
-Set `BENCH_STORAGE=postgresql` in `dev/.env` to deploy a disposable PostgreSQL
-and store run history there, which lets you exercise persistence and restart
-recovery locally. Its data is lost when that Pod is replaced.
-
-## Run history storage
-
-By default, run history lives in backend memory: it is lost on restart and
-completed runs expire after one hour. To keep history, point the plugin at a
-PostgreSQL database, for example one provisioned with OpenEverest:
-
-1. Create a database for the plugin, such as `benchmarks`, and an account that
-   can create tables in it.
-2. Create a Secret in the plugin's release namespace that holds the connection
-   URI. Kubernetes reads Secret references only from the Pod's own namespace,
-   so a connection Secret in another namespace must be copied:
-
-   ```bash
-   kubectl -n everest-system create secret generic plugin-bench-history \
-     --from-literal=uri='postgresql://bench:<password>@<host>:5432/benchmarks?sslmode=require'
-   ```
-
-3. Enable PostgreSQL storage:
-
-   ```yaml
-   storage:
-     type: postgresql
-     postgresql:
-       existingSecret: plugin-bench-history
-       uriKey: uri
-   ```
-
-On startup, the backend applies its own schema migrations (the
-`benchmark_runs`, `benchmark_run_metrics`, `plugin_bench_installation`, and
-`plugin_bench_schema_migrations` tables) under an advisory lock and refuses to
-start against a schema created by a newer release. A database belongs to one
-plugin installation, identified by its Helm release name: a second installation
-pointed at the same database refuses to start before changing its schema, so
-give each installation its own database or schema (for example, with
-`search_path=<schema>` in the URI). An
-unreachable database or an invalid URI stops startup rather than falling back
-to memory. Each run records its target, database type (for example
-`postgresql` or `mysql`), driver, effective options, resources, status,
-timestamps, and redacted logs; it never contains target database credentials.
-Metrics are stored one row per name and unit in `benchmark_run_metrics`, so any
-benchmark tool can report its own metrics and results can be compared across
-runs with SQL. PostgreSQL history is kept until
-you delete it; there is no automatic retention yet.
-
-Avoid benchmarking the database that stores history: the benchmark load skews
-its own results and competes with history writes.
-
-### Restart recovery
-
-A run cannot be resumed after the backend restarts, because redacting its logs
-requires target credentials that only existed in the previous process. Before
-accepting requests, the backend therefore marks runs left `running` as `failed`
-("interrupted because the benchmark service restarted") and deletes the runner
-Jobs and credential Secrets in the workload namespace labeled
-`app.kubernetes.io/managed-by=plugin-bench` and
-`app.kubernetes.io/instance=<release name>`. Other installations' resources are
-untouched. In memory mode, the records are already gone, but leftover resources
-are still removed. If cleanup fails, for example because of a transient
-Kubernetes API error, startup continues and cleanup is retried in the
-background with backoff until it succeeds. Each backend process also labels its
-runner resources with `benchmark.openeverest.io/backend-process`, and cleanup
-skips the current process's resources, so retries never touch runs started
-after the restart.
-
-This cleanup assumes one backend per installation. The chart uses the
-`Recreate` Deployment strategy, so the old backend stops before the new one
-starts, and rejects `replicaCount` values other than 1.
-
-## Driver configuration
+### Drivers and runner images
 
 Configure enabled benchmark drivers and their runner images through Helm:
 
@@ -469,15 +281,6 @@ Legacy `runner.image` overrides apply only to pgbench. Migrate them to
 node selectors, and tolerations remain under `runner`; the backend Deployment's
 own image remains under the top-level `image` settings.
 
-An optional `drivers.<id>.executionTimeout` overrides `runner.executionTimeout`
-for that driver; empty inherits the shared limit. HammerDB defaults to `30m`.
-Set `--set drivers.hammerdb.executionTimeout=45m` to allow 45 minutes, including
-pending time, startup, preparation, ramp-up and measurement.
-
-Valkey defaults to a 12-minute Job timeout to allow for startup and the runner’s
-10-minute internal limit, which covers seeding and measurement. Override the Job
-timeout with `--set drivers.valkey.executionTimeout=<duration>`.
-
 Helm serializes the resolved settings into one backend environment variable.
 For a chart with `appVersion: 0.2.0`:
 
@@ -490,9 +293,10 @@ The variable is named `BENCHMARK_DRIVERS`. Each entry requires an explicit
 policy must be `Always`, `IfNotPresent`, or `Never` (omitted/empty defaults to
 `IfNotPresent`). Only drivers compiled into the backend can be enabled; adding
 a Helm entry does not install an implementation. The compiled drivers are
-pgbench, Sysbench, MariaDB, go-ycsb, HammerDB, and Valkey. At least one must remain enabled with a usable image.
-When supplied, `executionTimeout` must be a duration representing a positive
-whole number of seconds, such as `30m`; zero and negative values are rejected.
+pgbench, Sysbench, MariaDB, go-ycsb, HammerDB, and Valkey. At least one must
+remain enabled with a usable image. When supplied, `executionTimeout` must be a
+duration representing a positive whole number of seconds, such as `30m`; zero
+and negative values are rejected.
 
 For deployments setting environment variables directly, `RUNNER_IMAGE` and
 `RUNNER_IMAGE_PULL_POLICY` remain deprecated pgbench fallbacks **only when
@@ -502,50 +306,132 @@ empty/malformed JSON, unknown fields, unknown enabled drivers, or no enabled
 drivers stop startup instead of falling back to legacy variables. Explicit
 disablement is never reversed by a legacy image setting.
 
-## Runner settings
+Each runner's environment variables are documented in its README:
+[pgbench](runners/pgbench/README.md#configuration),
+[Sysbench](runners/sysbench/README.md#configuration),
+[go-ycsb](runners/go-ycsb/README.md#runner-configuration),
+[HammerDB](runners/hammerdb/README.md#environment), and
+[Valkey](runners/valkey/README.md#configuration). The backend passes
+passwords, connection URIs, and TLS material through Secret references and
+ordinary settings as environment values.
 
-The pgbench runner receives its PostgreSQL connection through these variables:
+### Timeouts
 
-```text
-PGHOST
-PGDATABASE
-PGUSER
-PGPASSWORD or PGPASSFILE
+- `runner.executionTimeout` (`BENCHMARK_EXECUTION_TIMEOUT`, default `5m`) bounds
+  the whole run: scheduling, image startup, connection setup, and preparation.
+  A driver's duration option limits only the measured phase.
+- `drivers.<id>.executionTimeout` overrides it for one driver; empty inherits the
+  shared limit. HammerDB defaults to `30m` and Valkey to `12m` (its runner has a
+  10-minute limit for seeding and measurement). For example:
+  `--set drivers.hammerdb.executionTimeout=45m`.
+
+### Runner placement
+
+Pin every runner Job to dedicated nodes with `runner.nodeSelector` and
+`runner.tolerations`:
+
+```yaml
+runner:
+  nodeSelector:
+    node-role/benchmark: "true"
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: benchmark
+      effect: NoSchedule
 ```
 
-Benchmark options are configured with:
+Invalid values stop the backend at startup. Users can add node rules for a single
+run under **Job placement**; they are sent as `nodeAffinity`, so a node must
+satisfy both.
 
-```text
-BENCH_INITIALIZE   default false
-BENCH_DURATION     default 60 seconds
-BENCH_CLIENTS      default 1
-BENCH_THREADS      default 1
-BENCH_SCALE        default 1
+### Scheduling failures
+
+If a runner Pod stays `Unschedulable` for `runner.schedulingGracePeriod`
+(`BENCHMARK_SCHEDULING_GRACE_PERIOD`, default `2m`), the run fails and its Job and
+Secret are removed. Users see a generic "could not be scheduled" message; the
+scheduler's details, which reveal node counts and taints, go to the backend log.
+
+The period starts at the first rejection, not at submission, and resets when
+scheduling recovers or the Pod is replaced. It does not limit runtime or image
+pulls. Leave time for autoscalers to add nodes, or set `"0"` to disable it.
+
+### Run history storage
+
+By default, run history lives in backend memory: it is lost on restart, and
+completed runs expire after one hour. To keep it, use a PostgreSQL database, for
+example one provisioned with OpenEverest:
+
+1. Create a database (such as `benchmarks`) and an account that can create
+   tables in it.
+2. Create a Secret with its URI in the plugin's namespace. Secrets from other
+   namespaces must be copied there:
+
+   ```bash
+   kubectl -n everest-system create secret generic plugin-bench-history \
+     --from-literal=uri='postgresql://bench:<password>@<host>:5432/benchmarks?sslmode=require'
+   ```
+
+3. Enable PostgreSQL storage:
+
+   ```yaml
+   storage:
+     type: postgresql
+     postgresql:
+       existingSecret: plugin-bench-history
+       uriKey: uri
+   ```
+
+- On startup, the backend applies its schema migrations and refuses a schema
+  created by a newer release. An unreachable database or invalid URI stops
+  startup instead of falling back to memory.
+- Each database belongs to one installation (Helm release). Give each one its own
+  database or schema, for example with `search_path=<schema>` in the URI.
+- Runs store their target, database type, driver, options, resources, status,
+  timestamps, and redacted logs, never credentials. Metrics are stored one row
+  per name and unit in `benchmark_run_metrics`, so runs can be compared with SQL.
+- History is kept until you delete it; there is no automatic retention yet.
+  Avoid benchmarking the database that stores it.
+
+#### Restart recovery
+
+Runs cannot resume after a backend restart, because redacting their logs needs
+credentials that only the previous process had. On startup, the backend marks
+them `failed` and deletes that release's leftover runner Jobs and Secrets
+(labeled `app.kubernetes.io/managed-by=plugin-bench` and
+`app.kubernetes.io/instance=<release name>`). Failed cleanup is retried in the
+background, and resources from runs started after the restart are never touched.
+
+This assumes one backend per installation: the chart uses the `Recreate`
+strategy and rejects `replicaCount` values other than 1.
+
+## Development
+
+### Local environment
+
+Create the development cluster and start the Tilt environment:
+
+```bash
+make dev-up
 ```
 
-`BENCH_INITIALIZE=true` drops and recreates the pgbench tables. Use it only
-with a disposable database. See [runners/pgbench/README.md](runners/pgbench/README.md)
-for detailed runner instructions.
+If the cluster already exists, run:
 
-The Sysbench runner receives `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`,
-`MYSQL_USER`, and `MYSQL_PASSWORD`, plus `BENCH_DURATION`, `BENCH_THREADS`,
-`BENCH_TABLES`, `BENCH_TABLE_SIZE`, and `BENCH_INITIALIZE`. The backend supplies
-the password through a Kubernetes Secret reference; ordinary connection and
-benchmark settings use environment values. See the
-[Sysbench configuration reference](runners/sysbench/README.md#configuration)
-for defaults and credential-file encoding rules.
+```bash
+tilt up -f dev/Tiltfile
+```
 
-The go-ycsb runner receives `MONGODB_URI` and, when the provider publishes one,
-`MONGODB_TLS_CA` through Secret references and ordinary
-`BENCH_*` options through environment values. See its
-[configuration reference](runners/go-ycsb/README.md#runner-configuration).
+Tilt builds the frontend, backend image, and pgbench, Sysbench, go-ycsb, HammerDB,
+and Valkey runner images. It injects each runner's repository and tag
+through `drivers.<id>.image.repository` and `drivers.<id>.image.tag`. Runner images
+are used when the coordinator starts benchmark Jobs; no published runner image
+is needed for this flow.
 
-HammerDB receives `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and
-ordinary `BENCH_*` settings through environment values. `DB_PASSWORD` uses a
-Secret reference. The driver maps upstream URI transport settings to `PGSSLMODE`
-or `MYSQL_SSL`; see the [runner reference](runners/hammerdb/README.md#environment).
+Set `BENCH_STORAGE=postgresql` in `dev/.env` to deploy a disposable PostgreSQL
+and store run history there, which lets you exercise persistence and restart
+recovery locally. Its data is lost when that Pod is replaced.
 
-## Useful commands
+### Tests
 
 ```bash
 npm ci
@@ -566,12 +452,15 @@ helm lint charts/plugin-bench/
 docker build -t plugin-bench-pgbench:dev runners/pgbench
 docker build -t plugin-bench-sysbench:dev runners/sysbench
 docker build -t plugin-bench-go-ycsb:dev runners/go-ycsb
+docker build -t plugin-bench-hammerdb:dev runners/hammerdb
+docker build -t plugin-bench-valkey:dev runners/valkey
 ```
 
 Both PR CI and release builds run these frontend test suites before building the
 bundle. Component tests include the complete submission/polling/results and run
 lookup workflows with mocked API responses, including concurrent cards and
-cancellation on unmount or target changes.
+cancellation on unmount or target changes. Each runner README describes its
+image checks and integration tests.
 
 For a live check after starting Tilt, use a disposable supported database:
 
@@ -588,7 +477,7 @@ For go-ycsb, load a fresh collection, then repeat with loading off and the same
 collection and record count. For HammerDB, build the schema in an empty
 database, then repeat with the build off and the same warehouse count.
 
-## Releasing
+### Releasing
 
 Push a `vX.Y.Z` tag, or `vX.Y.Z-<pre-release>` for a pre-release, to run the
 release workflow. It publishes:
@@ -600,16 +489,16 @@ release workflow. It publishes:
 - the `oci://ghcr.io/openeverest/charts/plugin-bench` Helm chart
 - a GitHub release with the chart archive and release notes
 
-The workflow tests all five runners from their built AMD64 archives before publishing.
-See the HammerDB [runner reference](runners/hammerdb/README.md) for direct usage.
-Release notes include each image reference and digest.
+The workflow tests all five runners from their built AMD64 archives before
+publishing. Release notes include each image reference and digest.
 
 GHCR creates new packages as private, so the first release fails at the
 "Verify public access" step. Make each new package, including
-`plugin-bench-sysbench`, `plugin-bench-go-ycsb`, `plugin-bench-hammerdb` and `plugin-bench-valkey`, public in its GHCR package
-settings, then re-run the failed job. Publishing is idempotent, so re-runs are safe.
+`plugin-bench-sysbench`, `plugin-bench-go-ycsb`, `plugin-bench-hammerdb` and
+`plugin-bench-valkey`, public in its GHCR package settings, then re-run the
+failed job. Publishing is idempotent, so re-runs are safe.
 
-## Project structure
+### Project structure
 
 ```text
 src/                         React frontend
@@ -627,21 +516,23 @@ runners/hammerdb/            Standalone PostgreSQL/MySQL HammerDB runner image
 runners/valkey/              Valkey Memtier runner image
 charts/plugin-bench/         Helm chart and Plugin resource
 dev/                         Tilt and k3d configuration
-spec.md                      MVP requirements
+docs/                        Request and runner result contracts
+spec.md                      Initial MVP specification
 ```
 
-## Current limitations
+The benchmark tab is built with MUI and themed from the host through
+`@openeverest/plugin-theme`. The backend uses a shared driver interface with
+pgbench, Sysbench, go-ycsb, HammerDB, and Valkey implementations. Additional
+benchmark tools can supply their own option validation and workload preparation
+while sharing the Kubernetes execution lifecycle.
 
-The UI supports the providers listed above; each driver must be enabled with a
-usable image. HammerDB is not offered for MariaDB. MongoDB is limited to the `ycsb` database and Workload A;
-additional workloads remain future work. Valkey supports only database `0` on a
-writable single-shard primary; clusters with more than one shard are not supported.
-With the default in-memory storage, run records, including output and metrics,
-are lost on restart, and completed records become unavailable one hour after
-completion. Configure [PostgreSQL storage](#run-history-storage) to keep
-history. Runs in progress during a restart are marked failed rather than
-resumed. One backend replica is supported. The UI lists recent runs per
-instance; paging beyond them, charts, and comparisons remain future work.
+## Acknowledgements
+
+Plugin Bench started as a CNCF LFX Mentorship project in Term 3 2026 and is
+actively maintained. Issues and pull requests are welcome.
+
+- Mentee: Abdul Moiz Hussain ([@amh1k](https://github.com/amh1k))
+- Mentor: Sergey Pronin ([@spron-in](https://github.com/spron-in))
 
 ## License
 

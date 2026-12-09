@@ -283,7 +283,7 @@ operation count, threads, and loading. Defaults are `usertable`, 10000, 20000,
 1, and loading on; the API's omitted `initialize` remains false. Only an omitted,
 empty, or `ycsb` database is accepted by the backend. Loading can create the
 database/collection with authorized credentials; reuse requires matching dataset
-settings. See the [MongoDB API example](../README.md#mongodb-benchmarks-through-the-api)
+settings. See the [MongoDB API example](../runners/go-ycsb/README.md#api-request)
 and [runner reference](../runners/go-ycsb/README.md) for validation and cleanup rules.
 
 Result cards display the stored driver, configured image reference, and effective

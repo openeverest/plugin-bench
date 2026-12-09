@@ -6,6 +6,27 @@ optionally builds the schema, runs the timed workload and collects metrics.
 The plugin API and the benchmark tab support this runner.
 See the [request contract](../../docs/runner-result-contract.md#hammerdb-requests).
 
+## Plugin Bench usage
+
+Plugin Bench runs this image as the `hammerdb` driver for the PostgreSQL
+providers (`provider-cloudnative-pg`, `provider-percona-postgresql`) and the
+MySQL providers (`percona-server-mysql`, `percona-xtradb-cluster`). It is not
+offered for MariaDB. The driver maps the provider's URI transport settings to
+`PGSSLMODE` or `MYSQL_SSL` (see [Environment](#environment)).
+
+In the benchmark tab, HammerDB runs TPROC-C and starts with one warehouse, one
+virtual user, no ramp-up, a one-minute measurement, and **Build TPROC-C schema**
+checked. Ramp-up and duration are whole minutes; virtual users cannot exceed
+warehouses. Building the schema requires an existing, empty database; to reuse a
+dataset, turn the build off and keep **Warehouses** matched to it. Database names
+may contain only letters, digits, underscores, hyphens, and dots. For the MySQL
+providers a database name is required. Results report `nopm` (orders/min),
+`tpm` (tx/min), and average latencies per transaction type; TPM is not
+comparable with pgbench or Sysbench TPS. Schema build, ramp-up, and measurement
+count against `drivers.hammerdb.executionTimeout` (default `30m`). See
+[Database setup and execution](#database-setup-and-execution) for account
+permissions and PostgreSQL password restrictions.
+
 ## Build and check
 
 From the repository root:
