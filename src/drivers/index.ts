@@ -126,7 +126,7 @@ export const benchmarkDrivers: { [K in BenchmarkDriverId]: DriverDefinition<K> }
   valkey: {
     label: 'Memtier (Valkey)',
     providers: ['valkey'],
-    fixedDatabase: { name: '0', helperText: 'Memtier uses database 0 on a writable, non-sharded primary.' },
+    fixedDatabase: { name: '0', helperText: 'Memtier uses database 0 on a writable single-shard primary.' },
     createDraft: () => ({ driver: 'valkey', options: { ...initialValkeyOptionsDraft } }),
     prepare: ({ options }) => {
       const prepared = prepareValkeyOptions(options);
