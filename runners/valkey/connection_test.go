@@ -184,6 +184,8 @@ func TestPreflightClusterTopology(t *testing.T) {
 		infoRequest  = "*2\r\n$4\r\nINFO\r\n$7\r\ncluster\r\n"
 		slotsRequest = "*2\r\n$7\r\nCLUSTER\r\n$5\r\nSLOTS\r\n"
 		roleRequest  = "*1\r\n$4\r\nROLE\r\n"
+		probeRequest = "*2\r\n$6\r\nEXISTS\r\n$24\r\nplugin-bench:{preflight}\r\n"
+		moved        = "-MOVED 866 10.0.0.2:6379\r\n"
 		nodeID       = "0123456789abcdef0123456789abcdef01234567"
 		primaryRole  = "*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n"
 		replicaRole  = "*5\r\n$5\r\nslave\r\n$8\r\n10.0.0.1\r\n:6379\r\n$9\r\nconnected\r\n:0\r\n"
@@ -201,6 +203,7 @@ func TestPreflightClusterTopology(t *testing.T) {
 		multipleShards = "Valkey cluster has more than one shard. Use a single-shard (replication) instance"
 		unassigned     = "Valkey cluster does not have all hash slots assigned"
 		unverified     = "could not verify Valkey cluster slots"
+		notOwner       = "Valkey endpoint does not own the cluster hash slots. Use the primary that owns them"
 	)
 	auth := respExchange{testAuthRequest, "+OK\r\n"}
 	for _, tc := range []struct {
@@ -209,11 +212,22 @@ func TestPreflightClusterTopology(t *testing.T) {
 		wantError string
 	}{
 		{name: "standalone primary", exchanges: []respExchange{auth, {infoRequest, info("0")}, {roleRequest, primaryRole}}},
-		{name: "single shard primary", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots}, {roleRequest, primaryRole}}},
+		{name: "single shard primary", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots}, {probeRequest, ":0\r\n"}, {roleRequest, primaryRole}}},
 		{name: "single shard primary with replica entry", exchanges: []respExchange{auth, {infoRequest, info("1")},
-			{slotsRequest, "*1\r\n*4\r\n:0\r\n:16383\r\n" + node + node}, {roleRequest, primaryRole}}},
-		{name: "single shard replica", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots}, {roleRequest, replicaRole}},
+			{slotsRequest, "*1\r\n*4\r\n:0\r\n:16383\r\n" + node + node}, {probeRequest, ":1\r\n"}, {roleRequest, primaryRole}}},
+		{name: "single shard replica", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots}, {probeRequest, moved}, {roleRequest, replicaRole}},
 			wantError: "Valkey endpoint is a replica. Use the writable primary endpoint"},
+		{name: "zero-slot primary", exchanges: []respExchange{auth, {infoRequest, info("1")},
+			{slotsRequest, fullSlots}, {probeRequest, moved}, {roleRequest, primaryRole}}, wantError: notOwner},
+		{name: "probe no permission", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots},
+			{probeRequest, "-NOPERM No permissions to access a key\r\n"}},
+			wantError: "Valkey benchmark user must have permission to run EXISTS on plugin-bench keys"},
+		{name: "cluster down", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots},
+			{probeRequest, "-CLUSTERDOWN The cluster is down\r\n"}}, wantError: unverified},
+		{name: "probe ask redirect", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots},
+			{probeRequest, "-ASK 866 10.0.0.2:6379\r\n"}}, wantError: unverified},
+		{name: "truncated probe", exchanges: []respExchange{auth, {infoRequest, info("1")}, {slotsRequest, fullSlots},
+			{probeRequest, ":"}}, wantError: unverified},
 		{name: "two shards", exchanges: []respExchange{auth, {infoRequest, info("1")},
 			{slotsRequest, "*2\r\n" + slotRange(0, 8191) + slotRange(8192, 16383)}}, wantError: multipleShards},
 		{name: "split ranges on one node", exchanges: []respExchange{auth, {infoRequest, info("1")},

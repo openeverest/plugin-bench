@@ -76,6 +76,17 @@ func (e valkeyEndpoint) preflight(ctx context.Context) error {
 		if err := checkSingleShard(conn, reader); err != nil {
 			return err
 		}
+		owner, err := checkSlotOwner(conn, reader)
+		if err != nil {
+			return err
+		}
+		if !owner {
+			// Replicas also redirect, so let ROLE report them first.
+			if err := checkPrimary(conn, reader); err != nil {
+				return err
+			}
+			return errors.New("Valkey endpoint does not own the cluster hash slots. Use the primary that owns them")
+		}
 	}
 	return checkPrimary(conn, reader)
 }
@@ -114,8 +125,9 @@ const (
 )
 
 // checkSingleShard accepts a cluster only when one primary owns every hash
-// slot. Memtier then never receives MOVED, so it can run as on a standalone
-// server. Multi-shard clusters would need Memtier's cluster mode.
+// slot. CLUSTER SLOTS describes the whole cluster, so checkSlotOwner then
+// confirms that this node is that primary. Multi-shard clusters would need
+// Memtier's cluster mode.
 func checkSingleShard(conn net.Conn, reader *bufio.Reader) error {
 	unverified := errors.New("could not verify Valkey cluster slots")
 	unassigned := errors.New("Valkey cluster does not have all hash slots assigned")
@@ -154,6 +166,28 @@ func checkSingleShard(conn net.Conn, reader *bufio.Reader) error {
 		}
 	}
 	return nil
+}
+
+// clusterProbeKey matches the benchmark ACL key pattern. EXISTS only reads it.
+const clusterProbeKey = "plugin-bench:{preflight}"
+
+// checkSlotOwner reports whether this node serves the probe key's slot. With
+// one range covering every slot, that makes it the owner of all of them, so
+// Memtier will not receive MOVED.
+func checkSlotOwner(conn net.Conn, reader *bufio.Reader) (bool, error) {
+	reply, err := valkeyCommand(conn, reader, "EXISTS", clusterProbeKey)
+	switch {
+	case err != nil:
+		return false, errors.New("could not verify Valkey cluster slots")
+	case reply == ":0" || reply == ":1":
+		return true, nil
+	case strings.HasPrefix(reply, "-MOVED "):
+		return false, nil
+	case strings.HasPrefix(reply, "-NOPERM "):
+		return false, errors.New("Valkey benchmark user must have permission to run EXISTS on plugin-bench keys")
+	default:
+		return false, errors.New("could not verify Valkey cluster slots")
+	}
 }
 
 // skipRESPValue discards one bounded RESP2 value without retaining it.
