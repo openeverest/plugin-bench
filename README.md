@@ -1,7 +1,7 @@
 # OpenEverest Plugin Bench
 
 OpenEverest Plugin Bench runs PostgreSQL (pgbench), MySQL (Sysbench), MongoDB (go-ycsb),
-and PostgreSQL/MySQL HammerDB TPROC-C benchmarks as temporary Kubernetes Jobs from the
+Valkey (Memtier), and PostgreSQL/MySQL HammerDB TPROC-C benchmarks as temporary Kubernetes Jobs from the
 database cluster tab or backend API. All drivers are enabled by default in the Helm chart.
 
 > **MVP complete:** The PostgreSQL pgbench workflow supports configuring,
@@ -24,7 +24,7 @@ The plugin backend coordinates a benchmark run:
 
 The benchmark tab is built with MUI and themed from the host through
 `@openeverest/plugin-theme`.
-The backend uses a shared driver interface with pgbench, Sysbench, go-ycsb, and HammerDB implementations.
+The backend uses a shared driver interface with pgbench, Sysbench, go-ycsb, HammerDB, and Valkey implementations.
 Additional benchmark tools can supply their own option validation and workload
 preparation while sharing the Kubernetes execution lifecycle.
 
@@ -51,7 +51,7 @@ target's `databaseType` as reported by OpenEverest.
 `GET /api/status` returns generic backend readiness with `status`, `runnerReady`,
 `storage` (`ephemeral` for in-memory history, `postgresql` when persistent),
 `message`, and a sorted `drivers` array of enabled driver IDs, such as
-`["go-ycsb", "hammerdb", "pgbench", "sysbench"]`. Disabled drivers are excluded. The former PostgreSQL-only
+`["go-ycsb", "hammerdb", "pgbench", "sysbench", "valkey"]`. Disabled drivers are excluded. The former PostgreSQL-only
 `database` field has been removed. This endpoint does not test database
 connectivity or runner-image availability.
 
@@ -119,7 +119,7 @@ for an example and setup requirements.
 ### Valkey through the API
 
 Send `POST /api/runs` with your OpenEverest bearer token and a writable,
-non-sharded Valkey primary as the target. The database defaults to `0`.
+single-shard Valkey primary as the target. The database defaults to `0`.
 
 ```json
 {
@@ -151,6 +151,7 @@ which drivers are offered; the first one is preselected:
 | `percona-server-mysql`, `percona-xtradb-cluster` | Sysbench, HammerDB |
 | `mariadb` | Sysbench (MariaDB) |
 | `percona-server-mongodb` | go-ycsb |
+| `valkey` | Memtier (Valkey) |
 
 The tab checks `/api/status` and only offers drivers enabled on the backend.
 If none are enabled for the provider, run lookup remains available.
@@ -305,7 +306,7 @@ If the cluster already exists, run:
 tilt up -f dev/Tiltfile
 ```
 
-Tilt builds the frontend, backend image, and pgbench, Sysbench, go-ycsb, and HammerDB runner
+Tilt builds the frontend, backend image, and pgbench, Sysbench, go-ycsb, HammerDB, and Valkey runner
 images. It injects each runner's repository and tag
 through `drivers.<id>.image.repository` and `drivers.<id>.image.tag`. Runner images
 are used when the coordinator starts benchmark Jobs; no published runner image
@@ -414,6 +415,13 @@ drivers:
       tag: ""
       pullPolicy: ""
     executionTimeout: 30m
+  valkey:
+    enabled: true
+    image:
+      repository: ""
+      tag: ""
+      pullPolicy: ""
+    executionTimeout: 12m
 ```
 
 Empty image fields use the defaults below after any legacy pgbench overrides.
@@ -422,7 +430,7 @@ With no overrides, pgbench uses
 `appVersion` comes from the chart being installed, including metadata set by
 `helm package --app-version` during a release.
 
-All four drivers are enabled by default and use their matching release images.
+All drivers are enabled by default and use their matching release images.
 To use a custom Sysbench image, override its repository or tag:
 
 ```yaml
@@ -474,7 +482,7 @@ Helm serializes the resolved settings into one backend environment variable.
 For a chart with `appVersion: 0.2.0`:
 
 ```json
-{"go-ycsb":{"enabled":true,"image":"ghcr.io/openeverest/plugin-bench-go-ycsb:0.2.0","imagePullPolicy":"IfNotPresent"},"hammerdb":{"enabled":true,"image":"ghcr.io/openeverest/plugin-bench-hammerdb:0.2.0","imagePullPolicy":"IfNotPresent","executionTimeout":"30m"},"pgbench":{"enabled":true,"image":"ghcr.io/openeverest/plugin-bench-pgbench:0.2.0","imagePullPolicy":"IfNotPresent"},"sysbench":{"enabled":true,"image":"ghcr.io/openeverest/plugin-bench-sysbench:0.2.0","imagePullPolicy":"IfNotPresent"}}
+{"go-ycsb":{"enabled":true,"image":"ghcr.io/openeverest/plugin-bench-go-ycsb:0.2.0","imagePullPolicy":"IfNotPresent"},"hammerdb":{"enabled":true,"image":"ghcr.io/openeverest/plugin-bench-hammerdb:0.2.0","imagePullPolicy":"IfNotPresent","executionTimeout":"30m"},"pgbench":{"enabled":true,"image":"ghcr.io/openeverest/plugin-bench-pgbench:0.2.0","imagePullPolicy":"IfNotPresent"},"sysbench":{"enabled":true,"image":"ghcr.io/openeverest/plugin-bench-sysbench:0.2.0","imagePullPolicy":"IfNotPresent"},"valkey":{"enabled":true,"executionTimeout":"12m","image":"ghcr.io/openeverest/plugin-bench-valkey:0.2.0","imagePullPolicy":"IfNotPresent"}}
 ```
 
 The variable is named `BENCHMARK_DRIVERS`. Each entry requires an explicit
@@ -482,7 +490,7 @@ The variable is named `BENCHMARK_DRIVERS`. Each entry requires an explicit
 policy must be `Always`, `IfNotPresent`, or `Never` (omitted/empty defaults to
 `IfNotPresent`). Only drivers compiled into the backend can be enabled; adding
 a Helm entry does not install an implementation. The compiled drivers are
-pgbench, Sysbench, go-ycsb, and HammerDB. At least one must remain enabled with a usable image.
+pgbench, Sysbench, MariaDB, go-ycsb, HammerDB, and Valkey. At least one must remain enabled with a usable image.
 When supplied, `executionTimeout` must be a duration representing a positive
 whole number of seconds, such as `30m`; zero and negative values are rejected.
 
@@ -587,18 +595,18 @@ release workflow. It publishes:
 
 - `ghcr.io/openeverest/plugin-bench`, `ghcr.io/openeverest/plugin-bench-pgbench`,
   `ghcr.io/openeverest/plugin-bench-sysbench`, `ghcr.io/openeverest/plugin-bench-go-ycsb`,
-  and `ghcr.io/openeverest/plugin-bench-hammerdb`
+  `ghcr.io/openeverest/plugin-bench-hammerdb`, and `ghcr.io/openeverest/plugin-bench-valkey`
   images for `linux/amd64` and `linux/arm64`
 - the `oci://ghcr.io/openeverest/charts/plugin-bench` Helm chart
 - a GitHub release with the chart archive and release notes
 
-The workflow tests all four runners from their built AMD64 archives before publishing.
+The workflow tests all five runners from their built AMD64 archives before publishing.
 See the HammerDB [runner reference](runners/hammerdb/README.md) for direct usage.
 Release notes include each image reference and digest.
 
 GHCR creates new packages as private, so the first release fails at the
 "Verify public access" step. Make each new package, including
-`plugin-bench-sysbench`, `plugin-bench-go-ycsb` and `plugin-bench-hammerdb`, public in its GHCR package
+`plugin-bench-sysbench`, `plugin-bench-go-ycsb`, `plugin-bench-hammerdb` and `plugin-bench-valkey`, public in its GHCR package
 settings, then re-run the failed job. Publishing is idempotent, so re-runs are safe.
 
 ## Project structure
@@ -616,6 +624,7 @@ runners/pgbench/             pgbench runner image
 runners/sysbench/            MySQL Sysbench runner image
 runners/go-ycsb/             MongoDB go-ycsb runner image
 runners/hammerdb/            Standalone PostgreSQL/MySQL HammerDB runner image
+runners/valkey/              Valkey Memtier runner image
 charts/plugin-bench/         Helm chart and Plugin resource
 dev/                         Tilt and k3d configuration
 spec.md                      MVP requirements
@@ -625,7 +634,8 @@ spec.md                      MVP requirements
 
 The UI supports the providers listed above; each driver must be enabled with a
 usable image. HammerDB is not offered for MariaDB. MongoDB is limited to the `ycsb` database and Workload A;
-additional workloads remain future work.
+additional workloads remain future work. Valkey supports only database `0` on a
+writable single-shard primary; clusters with more than one shard are not supported.
 With the default in-memory storage, run records, including output and metrics,
 are lost on restart, and completed records become unavailable one hour after
 completion. Configure [PostgreSQL storage](#run-history-storage) to keep
