@@ -19,7 +19,10 @@ keys. Under `noeviction`, writes can fail when Valkey reaches its memory limit.
 Before seeding, the runner connects to Valkey and checks the credentials with
 `AUTH`, checks for cluster mode with `INFO cluster`, and confirms the endpoint
 is a primary with `ROLE`. In cluster mode it also runs `CLUSTER SLOTS` and
-requires one primary to own every hash slot (0–16383). For replication
+requires one primary to own every hash slot (0–16383). It then sends
+`EXISTS plugin-bench:{preflight}` to confirm that the connected node is that
+primary. A primary without slots, which answers `MOVED`, is rejected before
+seeding. For replication
 deployments, use the primary service so Memtier's connections reach the primary
 as well.
 

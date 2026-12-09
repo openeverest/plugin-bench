@@ -411,3 +411,39 @@ if [[ $(cluster_cli DBSIZE) != 0 ]]; then
   echo "Expected no benchmark keys after single-shard-cluster" >&2
   exit 1
 fi
+
+# A second primary that joins without hash slots passes ROLE but answers MOVED,
+# so preflight must reject it before seeding.
+timeout -k 3s 8s docker exec -d "$database_id" valkey-server \
+  --port 6382 --cluster-enabled yes --cluster-config-file /tmp/benchmark-cluster-empty.conf \
+  --save "" --requirepass "$database_password"
+empty_cli() {
+  timeout -k 2s 5s docker exec -e REDISCLI_AUTH="$database_password" "$database_id" \
+    valkey-cli --raw -p 6382 --no-auth-warning "$@"
+}
+deadline=$((SECONDS + 30))
+until [[ $(empty_cli PING 2>/dev/null) == PONG ]]; do
+  if (( SECONDS >= deadline )); then
+    echo "Empty Valkey cluster node did not accept an authenticated PING" >&2
+    exit 1
+  fi
+  sleep 1
+done
+if [[ $(empty_cli CLUSTER MEET 127.0.0.1 6381) != OK ]]; then
+  echo "Could not join the empty Valkey node to the cluster" >&2
+  exit 1
+fi
+deadline=$((SECONDS + 30))
+until empty_cli CLUSTER INFO 2>/dev/null | grep -Fq 'cluster_state:ok'; do
+  if (( SECONDS >= deadline )); then
+    echo "Empty Valkey cluster node did not learn the slot owner" >&2
+    exit 1
+  fi
+  sleep 1
+done
+expect_failure cluster-zero-slot-primary 'Valkey endpoint does not own the cluster hash slots' \
+  -e VALKEY_PORT=6382 -e VALKEY_TLS=false -e VALKEY_TLS_CA=
+if grep -Fxq 'Valkey benchmark: seeding' "$log_file"; then
+  echo "Runner started seeding against a Valkey primary without hash slots" >&2
+  exit 1
+fi
