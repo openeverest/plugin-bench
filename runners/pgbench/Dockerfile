@@ -13,11 +13,10 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 
 FROM postgres:16-alpine
 
-# pgbench is provided by PostgreSQL's contrib package rather than the server
-# package. Verify it during the image build so the runner cannot start without
-# its benchmark executable.
-RUN apk add --no-cache postgresql16-contrib \
-	&& pgbench --version
+# The official image builds PostgreSQL from source and includes pgbench, so it
+# does not depend on Alpine's PostgreSQL packages. Verify it during the image
+# build so the runner cannot start without its benchmark executable.
+RUN pgbench --version
 
 COPY --from=builder --chown=postgres:postgres /out/pgbench-runner /usr/local/bin/pgbench-runner
 
