@@ -1,7 +1,9 @@
 # Valkey runner
 
 The runner benchmarks a writable Valkey endpoint on database 0, including the
-primary in a replication deployment. Sharded cluster mode is outside its scope.
+primary in a replication deployment. It also accepts a cluster-mode endpoint
+with a single shard, such as an OpenEverest replication instance. Clusters with
+more than one shard are not supported.
 It seeds a fresh range of keys, verifies the seed, then measures a workload of
 90% GET and 10% SET. It writes operations per second and latency metrics to
 `/dev/termination-log`.
@@ -16,18 +18,24 @@ keys. Under `noeviction`, writes can fail when Valkey reaches its memory limit.
 
 Before seeding, the runner connects to Valkey and checks the credentials with
 `AUTH`, checks for cluster mode with `INFO cluster`, and confirms the endpoint
-is a primary with `ROLE`. For replication deployments, use the primary service
-so Memtier's connections reach the primary as well.
+is a primary with `ROLE`. In cluster mode it also runs `CLUSTER SLOTS` and
+requires one primary to own every hash slot (0–16383). It then sends
+`EXISTS plugin-bench:{preflight}` to confirm that the connected node is that
+primary. A primary without slots, which answers `MOVED`, is rejected before
+seeding. For replication
+deployments, use the primary service so Memtier's connections reach the primary
+as well.
 
 The integration test uses this ACL rule for the benchmark user.
 
 ```text
-~plugin-bench:* +info +role +select +set +setex +get +exists +unlink
+~plugin-bench:* +info +role +cluster|slots +select +set +setex +get +exists +unlink
 ```
 
-The key pattern limits key access to the benchmark prefix. Memtier uses `SELECT`
-for database selection and the read/write commands for the workload. The runner
-uses `EXISTS` to verify seeded keys and `UNLINK` to clean them up.
+The key pattern limits key access to the benchmark prefix. `+cluster|slots` is
+needed only for cluster-mode endpoints. Memtier uses `SELECT` for database
+selection and the read/write commands for the workload. The runner uses
+`EXISTS` to verify seeded keys and `UNLINK` to clean them up.
 
 With TLS enabled, this preflight verifies the CA and hostname. Memtier
 then connects directly for seeding and measurement. Memtier 2.6.1 verifies the

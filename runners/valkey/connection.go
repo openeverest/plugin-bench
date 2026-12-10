@@ -68,35 +68,167 @@ func (e valkeyEndpoint) preflight(ctx context.Context) error {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	// ROLE leaves part of its response unread, so check cluster mode first.
-	if err := checkClusterMode(conn, reader); err != nil {
+	clusterEnabled, err := checkClusterMode(conn, reader)
+	if err != nil {
 		return err
+	}
+	if clusterEnabled {
+		if err := checkSingleShard(conn, reader); err != nil {
+			return err
+		}
+		owner, err := checkSlotOwner(conn, reader)
+		if err != nil {
+			return err
+		}
+		if !owner {
+			// Replicas also redirect, so let ROLE report them first.
+			if err := checkPrimary(conn, reader); err != nil {
+				return err
+			}
+			return errors.New("Valkey endpoint does not own the cluster hash slots. Use the primary that owns them")
+		}
 	}
 	return checkPrimary(conn, reader)
 }
 
-func checkClusterMode(conn net.Conn, reader *bufio.Reader) error {
+// checkClusterMode reports whether the endpoint runs in cluster mode.
+func checkClusterMode(conn net.Conn, reader *bufio.Reader) (bool, error) {
 	header, err := valkeyCommand(conn, reader, "INFO", "cluster")
 	if strings.HasPrefix(header, "-NOPERM ") {
-		return errors.New("Valkey benchmark user must have permission to run INFO cluster")
+		return false, errors.New("Valkey benchmark user must have permission to run INFO cluster")
 	}
 	length, lengthErr := strconv.Atoi(strings.TrimPrefix(header, "$"))
 	// INFO cluster is a short RESP bulk string. Bound the server-supplied length.
 	if err != nil || !strings.HasPrefix(header, "$") || lengthErr != nil || length < 1 || length > 4096 {
-		return errors.New("could not verify Valkey cluster mode")
+		return false, errors.New("could not verify Valkey cluster mode")
 	}
 	reply := make([]byte, length+2)
 	if _, err := io.ReadFull(reader, reply); err != nil || string(reply[length:]) != "\r\n" {
-		return errors.New("could not verify Valkey cluster mode")
+		return false, errors.New("could not verify Valkey cluster mode")
 	}
 	for _, line := range strings.Split(string(reply[:length]), "\r\n") {
 		switch line {
 		case "cluster_enabled:0":
-			return nil
+			return false, nil
 		case "cluster_enabled:1":
-			return errors.New("Valkey cluster mode is not supported. Use a non-cluster primary endpoint")
+			return true, nil
 		}
 	}
-	return errors.New("could not verify Valkey cluster mode")
+	return false, errors.New("could not verify Valkey cluster mode")
+}
+
+const (
+	clusterHashSlots     = 16384
+	maxRESPSkipDepth     = 4
+	maxRESPSkipArrayLen  = 64
+	maxRESPSkipBulkBytes = 4096
+)
+
+// checkSingleShard accepts a cluster only when one primary owns every hash
+// slot. CLUSTER SLOTS describes the whole cluster, so checkSlotOwner then
+// confirms that this node is that primary. Multi-shard clusters would need
+// Memtier's cluster mode.
+func checkSingleShard(conn net.Conn, reader *bufio.Reader) error {
+	unverified := errors.New("could not verify Valkey cluster slots")
+	unassigned := errors.New("Valkey cluster does not have all hash slots assigned")
+	header, err := valkeyCommand(conn, reader, "CLUSTER", "SLOTS")
+	if strings.HasPrefix(header, "-NOPERM ") {
+		return errors.New("Valkey benchmark user must have permission to run CLUSTER SLOTS")
+	}
+	ranges, countErr := strconv.Atoi(strings.TrimPrefix(header, "*"))
+	if err != nil || !strings.HasPrefix(header, "*") || countErr != nil || ranges < 0 || ranges > clusterHashSlots {
+		return unverified
+	}
+	switch {
+	case ranges == 0:
+		return unassigned
+	case ranges > 1:
+		// Split ranges can belong to one node, but treat them as sharded to keep the check simple.
+		return errors.New("Valkey cluster has more than one shard. Use a single-shard (replication) instance")
+	}
+	entry, err := readRESPLine(reader)
+	fields, fieldsErr := strconv.Atoi(strings.TrimPrefix(entry, "*"))
+	if err != nil || !strings.HasPrefix(entry, "*") || fieldsErr != nil || fields < 3 || fields > maxRESPSkipArrayLen {
+		return unverified
+	}
+	start, startErr := readRESPLine(reader)
+	end, endErr := readRESPLine(reader)
+	if startErr != nil || endErr != nil || !strings.HasPrefix(start, ":") || !strings.HasPrefix(end, ":") {
+		return unverified
+	}
+	if start != ":0" || end != ":"+strconv.Itoa(clusterHashSlots-1) {
+		return unassigned
+	}
+	// Consume the node entries so ROLE reads a clean reply stream.
+	for range fields - 2 {
+		if err := skipRESPValue(reader, 1); err != nil {
+			return unverified
+		}
+	}
+	return nil
+}
+
+// clusterProbeKey matches the benchmark ACL key pattern. EXISTS only reads it.
+const clusterProbeKey = "plugin-bench:{preflight}"
+
+// checkSlotOwner reports whether this node serves the probe key's slot. With
+// one range covering every slot, that makes it the owner of all of them, so
+// Memtier will not receive MOVED.
+func checkSlotOwner(conn net.Conn, reader *bufio.Reader) (bool, error) {
+	reply, err := valkeyCommand(conn, reader, "EXISTS", clusterProbeKey)
+	switch {
+	case err != nil:
+		return false, errors.New("could not verify Valkey cluster slots")
+	case reply == ":0" || reply == ":1":
+		return true, nil
+	case strings.HasPrefix(reply, "-MOVED "):
+		return false, nil
+	case strings.HasPrefix(reply, "-NOPERM "):
+		return false, errors.New("Valkey benchmark user must have permission to run EXISTS on plugin-bench keys")
+	default:
+		return false, errors.New("could not verify Valkey cluster slots")
+	}
+}
+
+// skipRESPValue discards one bounded RESP2 value without retaining it.
+func skipRESPValue(reader *bufio.Reader, depth int) error {
+	if depth > maxRESPSkipDepth {
+		return errors.New("RESP value is nested too deeply")
+	}
+	line, err := readRESPLine(reader)
+	if err != nil || line == "" {
+		return errors.New("invalid RESP value")
+	}
+	switch line[0] {
+	case '+', '-', ':':
+		return nil
+	case '$':
+		length, err := strconv.Atoi(line[1:])
+		if err != nil || length < -1 || length > maxRESPSkipBulkBytes {
+			return errors.New("invalid RESP bulk string")
+		}
+		if length == -1 {
+			return nil
+		}
+		data := make([]byte, length+2)
+		if _, err := io.ReadFull(reader, data); err != nil || string(data[length:]) != "\r\n" {
+			return errors.New("invalid RESP bulk string")
+		}
+		return nil
+	case '*':
+		count, err := strconv.Atoi(line[1:])
+		if err != nil || count < -1 || count > maxRESPSkipArrayLen {
+			return errors.New("invalid RESP array")
+		}
+		for range count {
+			if err := skipRESPValue(reader, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return errors.New("unsupported RESP value")
+	}
 }
 
 func checkPrimary(conn net.Conn, reader *bufio.Reader) error {
