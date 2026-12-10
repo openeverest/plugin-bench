@@ -42,6 +42,35 @@ then connects directly for seeding and measurement. Memtier 2.6.1 verifies the
 CA on its TLS connections. Hostname verification happens during preflight only.
 The credentials are visible in Memtier's process arguments while it runs.
 
+## Plugin Bench usage
+
+Plugin Bench runs this image as the `valkey` driver for instances from the
+`valkey` provider. The Job timeout defaults to 12 minutes; see
+[Timeouts](../../README.md#timeouts).
+
+### API request
+
+Send `POST /api/runs` with your OpenEverest bearer token and a writable,
+single-shard Valkey primary as the target. The database defaults to `0`.
+
+```json
+{
+  "target": {"k8sCluster": "local", "namespace": "default", "instance": "valkey-bench"},
+  "driver": "valkey",
+  "database": "0",
+  "options": {"duration": 5, "threads": 1, "clientsPerThread": 2, "keyCount": 100, "valueSize": 256}
+}
+```
+
+For TLS, OpenEverest must supply `ca.crt` and, for mutual TLS, both `tls.crt`
+and `tls.key`. Poll `GET /api/runs/{id}` for metrics and logs.
+
+### Benchmark tab
+
+The tab fixes Database to `0` and starts with 30 seconds, 2 threads, 10 clients
+per thread, 10,000 keys, and 256-byte values. The same limits as the runner's
+[configuration](#configuration) apply.
+
 ## Build
 
 From the repository root:

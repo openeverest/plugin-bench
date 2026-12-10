@@ -2,6 +2,18 @@
 
 The runner connects to PostgreSQL, optionally initializes pgbench tables, and streams native pgbench results. It also writes structured summary metrics to the Kubernetes termination message file.
 
+## Plugin Bench usage
+
+Plugin Bench runs this image as the `pgbench` driver for instances from the
+`provider-cloudnative-pg` and `provider-percona-postgresql` providers. See the
+[request contract](../../docs/runner-result-contract.md#request-and-effective-settings)
+for an API example and option limits.
+
+In the benchmark tab, pgbench starts with 30 seconds, one client/thread, scale 1,
+and initialization enabled. Initialization drops and recreates pgbench tables.
+When reusing tables, scale is disabled and displayed as **From existing tables**
+in the run result.
+
 ## Build
 
 From the repository root:

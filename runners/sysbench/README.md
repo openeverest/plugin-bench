@@ -5,6 +5,59 @@ workload. Its Go entrypoint validates environment settings, optionally prepares
 tables, streams native logs, and writes structured TPS and average latency
 metrics to Kubernetes' termination message file.
 
+## Plugin Bench usage
+
+Plugin Bench runs this image as the `sysbench` driver for MySQL instances
+(`percona-server-mysql` and `percona-xtradb-cluster`) and as the `mariadb` driver
+for the `mariadb` provider. A live benchmark against a PXC
+(`percona-xtradb-cluster`) instance has been verified. The runner has been
+verified against MySQL 8.4 on Linux/ARM64 and exercised locally against MariaDB
+11.4.13.
+
+### API request
+
+Submit an explicit `driver: "sysbench"` with the OpenEverest target and Sysbench
+options to `POST /api/runs`:
+
+```json
+{
+  "target": {"k8sCluster": "main", "namespace": "default", "instance": "my-mysql"},
+  "database": "sbtest",
+  "driver": "sysbench",
+  "options": {"durationSeconds": 5, "threads": 2, "tables": 1, "tableSize": 1000, "initialize": true}
+}
+```
+
+The target must report database type `mysql`; its database and account must
+already exist. Poll `GET /api/runs/{id}` with the accepted ID and caller
+authorization. See the [request contract](../../docs/runner-result-contract.md#sysbench-mysql-requests)
+for defaults and connection rules.
+
+### Benchmark tab
+
+Sysbench starts with 30 seconds, one thread, one table, 10,000 rows per table,
+and preparation on. It runs `oltp_read_write`. **Prepare Sysbench tables** creates
+a fresh dataset; existing table names cause preparation to fail. To reuse
+tables, turn preparation off and match **Tables** and **Rows per table** to the
+existing dataset. Tables remain after Job cleanup. Sysbench must be enabled with
+an accessible runner image; see
+[Drivers and runner images](../../README.md#drivers-and-runner-images).
+
+Sysbench connects without TLS, even when the provider reports TLS enabled
+(the MariaDB provider enables TLS by default but does not require it). Targets
+that require encrypted connections are not supported until TLS support is
+added to the runner.
+
+### MariaDB
+
+MariaDB instances from OpenEverest's `mariadb` provider use the **Sysbench
+(MariaDB)** driver (`driver: "mariadb"`; the provider reports database type
+`mysql`). It uses the same Sysbench workload, options, and runner image as
+MySQL. Database is optional: the request value is used first, then the provider
+details, then the connection URI (`everest` for the MariaDB provider). It
+requires separate host, port, username, and password fields; URI-only
+credentials and custom CA certificates are not supported.
+
 ## Build
 
 From the repository root:
