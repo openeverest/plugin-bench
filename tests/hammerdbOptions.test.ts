@@ -75,7 +75,7 @@ describe('HammerDB database validation', () => {
   });
 
   it('applies the PostgreSQL and MySQL name limits', () => {
-    for (const provider of ['provider-cloudnative-pg', 'provider-percona-postgresql']) {
+    for (const provider of ['cloudnative-pg', 'percona-postgresql', 'provider-cloudnative-pg', 'provider-percona-postgresql']) {
       expect(validateHammerDBDatabase('a'.repeat(63), provider)).toBeUndefined();
       expect(validateHammerDBDatabase('a'.repeat(64), provider)).toBe('Database must not exceed 63 characters.');
     }

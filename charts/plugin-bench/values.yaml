@@ -38,6 +38,11 @@ plugin:
       path: performance-benchmark
       label: Performance Benchmark
       providers:
+        - cloudnative-pg
+        - percona-postgresql
+        # The names these providers registered before they dropped the
+        # "provider-" prefix (openeverest/openeverest#4189). They can be
+        # dropped after GA.
         - provider-cloudnative-pg
         - provider-percona-postgresql
         - percona-server-mysql
