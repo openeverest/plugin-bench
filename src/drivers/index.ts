@@ -17,6 +17,7 @@ import {
   prepareHammerDBOptions, validateHammerDBDatabase,
 } from './hammerdb.js';
 import type { HammerDBOptions, HammerDBOptionsDraft } from './hammerdb';
+import { postgresProviders } from './providers.js';
 
 // Register each driver's draft and validated options together so their types
 // stay associated throughout the form and the submitted request.
@@ -58,7 +59,7 @@ type DriverDefinition<K extends BenchmarkDriverId> = {
 export const benchmarkDrivers: { [K in BenchmarkDriverId]: DriverDefinition<K> } = {
   pgbench: {
     label: 'pgbench',
-    providers: ['provider-cloudnative-pg', 'provider-percona-postgresql'],
+    providers: postgresProviders,
     createDraft: () => ({ driver: 'pgbench', options: { ...initialPgbenchOptionsDraft } }),
     prepare: ({ options }) => {
       const prepared = preparePgbenchOptions(options);

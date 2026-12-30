@@ -147,7 +147,7 @@ which drivers are offered; the first one is preselected:
 
 | Instance provider | Drivers |
 | --- | --- |
-| `provider-cloudnative-pg`, `provider-percona-postgresql` | pgbench, HammerDB |
+| `cloudnative-pg`, `percona-postgresql` (or their old names `provider-cloudnative-pg`, `provider-percona-postgresql`) | pgbench, HammerDB |
 | `percona-server-mysql`, `percona-xtradb-cluster` | Sysbench, HammerDB |
 | `mariadb` | Sysbench (MariaDB) |
 | `percona-server-mongodb` | go-ycsb |

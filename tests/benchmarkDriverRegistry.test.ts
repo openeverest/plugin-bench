@@ -9,10 +9,13 @@ describe('benchmark driver registry', () => {
   it('registers all drivers and their provider metadata', () => {
     expect(benchmarkDriverIds).toEqual(['pgbench', 'sysbench', 'mariadb', 'go-ycsb', 'hammerdb', 'valkey']);
     expect(benchmarkProviderNames).toEqual([
-      'provider-cloudnative-pg', 'provider-percona-postgresql', 'percona-server-mysql', 'percona-xtradb-cluster', 'mariadb', 'percona-server-mongodb', 'valkey',
+      'cloudnative-pg', 'provider-cloudnative-pg', 'percona-postgresql', 'provider-percona-postgresql',
+      'percona-server-mysql', 'percona-xtradb-cluster', 'mariadb', 'percona-server-mongodb', 'valkey',
     ]);
-    expect(getBenchmarkDriversForProvider('provider-cloudnative-pg')).toEqual(['pgbench', 'hammerdb']);
-    expect(getBenchmarkDriversForProvider('provider-percona-postgresql')).toEqual(['pgbench', 'hammerdb']);
+    // Both names of each renamed provider, until GA (openeverest/openeverest#4189).
+    for (const provider of ['cloudnative-pg', 'provider-cloudnative-pg', 'percona-postgresql', 'provider-percona-postgresql']) {
+      expect(getBenchmarkDriversForProvider(provider)).toEqual(['pgbench', 'hammerdb']);
+    }
     expect(getBenchmarkDriversForProvider('percona-server-mysql')).toEqual(['sysbench', 'hammerdb']);
     expect(getBenchmarkDriversForProvider('percona-xtradb-cluster')).toEqual(['sysbench', 'hammerdb']);
     expect(getBenchmarkDriversForProvider('mariadb')).toEqual(['mariadb']);
@@ -26,7 +29,7 @@ describe('benchmark driver registry', () => {
     const values = createInitialBenchmarkFormValues('hammerdb');
     const target = { k8sCluster: 'main', namespace: 'default', instance: 'db-1' };
     const options = { warehouses: 1, virtualUsers: 1, rampupMinutes: 0, durationMinutes: 1, initialize: true };
-    for (const provider of ['provider-cloudnative-pg', 'provider-percona-postgresql']) {
+    for (const provider of ['cloudnative-pg', 'percona-postgresql', 'provider-cloudnative-pg', 'provider-percona-postgresql']) {
       expect(validateBenchmarkForm(values, provider).database).toBeUndefined();
       expect(toCreateBenchmarkRunRequest(values, target, provider)).toEqual({ target, driver: 'hammerdb', options });
     }
