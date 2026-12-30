@@ -24,6 +24,9 @@ spec:
     spec:
       serviceAccountName: {{ include "plugin-bench.coordinatorServiceAccountName" . }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      # OpenEverest is found through OPENEVEREST_URL, never through the
+      # variables Kubernetes injects for every Service in the namespace.
+      enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -86,10 +89,21 @@ spec:
             {{- else if ne .Values.storage.type "memory" }}
             {{- fail "storage.type must be memory or postgresql" }}
             {{- end }}
-            {{- if .Values.everestAPIURL }}
-            - name: EVEREST_API_URL
-              value: {{ .Values.everestAPIURL | quote }}
+            {{- /* dig: values reused from releases predating openeverest.* lack them. */}}
+            {{- with dig "openeverest" "url" "" .Values.AsMap }}
+            - name: OPENEVEREST_URL
+              value: {{ . | quote }}
             {{- end }}
+            {{- with dig "openeverest" "namespace" "" .Values.AsMap }}
+            - name: OPENEVEREST_NAMESPACE
+              value: {{ . | quote }}
+            {{- end }}
+            # OpenEverest's namespace when openeverest.namespace is empty, and
+            # where the default openeverest.url points.
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           livenessProbe:
             httpGet:
               path: /healthz

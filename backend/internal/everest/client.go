@@ -32,9 +32,15 @@ var (
 // errors.Is for context cancellation and deadline errors.
 type RequestError struct {
 	Err error
+	// Hint says where the API server was expected and what to set, for a
+	// failure to reach it.
+	Hint string
 }
 
 func (e *RequestError) Error() string {
+	if e.Hint != "" {
+		return fmt.Sprintf("OpenEverest request failed: %v; %s", e.Err, e.Hint)
+	}
 	return fmt.Sprintf("OpenEverest request failed: %v", e.Err)
 }
 
@@ -120,25 +126,6 @@ type Credentials struct {
 	ClientKey         string `json:"tls.key"`
 }
 
-func everestAPIURL() string {
-	// Explicit override wins (useful for local dev or air-gapped setups).
-	if v := os.Getenv("EVEREST_API_URL"); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	// Kubernetes automatically injects <SVCNAME>_SERVICE_HOST / _SERVICE_PORT
-	// for every Service in the same namespace, so we get this for free when
-	// the plugin pod runs alongside the "everest" Service in everest-system.
-	if host := os.Getenv("EVEREST_SERVICE_HOST"); host != "" {
-		port := os.Getenv("EVEREST_SERVICE_PORT")
-		if port == "" {
-			port = "8080"
-		}
-		return "http://" + host + ":" + port
-	}
-	// Fallback: stable DNS name of the everest Service.
-	return "http://everest.everest-system.svc.cluster.local:8080"
-}
-
 func errorKindForStatus(statusCode int) error {
 	switch statusCode {
 	case http.StatusUnauthorized:
@@ -158,8 +145,12 @@ func errorKindForStatus(statusCode int) error {
 // instance using the caller's authorization token. The driver checks whether
 // the returned connection details are usable for its tool.
 func GetCredentials(ctx context.Context, jwt, k8sCluster, namespace, instance string) (*Credentials, error) {
+	core, err := coreFromEnv()
+	if err != nil {
+		return nil, &RequestError{Err: err}
+	}
 	apiURL := fmt.Sprintf("%s/v1/clusters/%s/namespaces/%s/instances/%s/connection",
-		everestAPIURL(),
+		core.URL,
 		url.PathEscape(k8sCluster),
 		url.PathEscape(namespace),
 		url.PathEscape(instance),
@@ -173,7 +164,7 @@ func GetCredentials(ctx context.Context, jwt, k8sCluster, namespace, instance st
 
 	resp, err := everestHTTPClient.Do(req)
 	if err != nil {
-		return nil, &RequestError{Err: normalizeRequestError(err)}
+		return nil, requestError(core, err)
 	}
 	defer resp.Body.Close()
 
@@ -211,8 +202,12 @@ func GetCredentials(ctx context.Context, jwt, k8sCluster, namespace, instance st
 // CheckInstanceAccess verifies that the caller can read an instance without
 // retrieving its database connection details.
 func CheckInstanceAccess(ctx context.Context, jwt, k8sCluster, namespace, instance string) error {
+	core, err := coreFromEnv()
+	if err != nil {
+		return &RequestError{Err: err}
+	}
 	apiURL := fmt.Sprintf("%s/v1/clusters/%s/namespaces/%s/instances/%s",
-		everestAPIURL(),
+		core.URL,
 		url.PathEscape(k8sCluster),
 		url.PathEscape(namespace),
 		url.PathEscape(instance),
@@ -226,7 +221,7 @@ func CheckInstanceAccess(ctx context.Context, jwt, k8sCluster, namespace, instan
 
 	resp, err := everestHTTPClient.Do(req)
 	if err != nil {
-		return &RequestError{Err: normalizeRequestError(err)}
+		return requestError(core, err)
 	}
 	defer resp.Body.Close()
 

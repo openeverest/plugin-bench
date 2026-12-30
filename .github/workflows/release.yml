@@ -461,15 +461,20 @@ jobs:
           Platforms: \`linux/amd64\`, \`linux/arm64\`.
 
           ### Install with Helm
+
+          Install into the namespace OpenEverest runs in: \`openeverest-system\` on fresh installs, \`everest-system\` on installs migrated from v1.
+
           \`\`\`bash
           helm install plugin-bench oci://${IMAGE%/*}/charts/plugin-bench \\
-            --version ${VERSION} --namespace everest-system
+            --version ${VERSION} --namespace openeverest-system
           \`\`\`
 
           Or install the attached chart archive:
           \`\`\`bash
-          helm install plugin-bench plugin-bench-${VERSION}.tgz --namespace everest-system
+          helm install plugin-bench plugin-bench-${VERSION}.tgz --namespace openeverest-system
           \`\`\`
+
+          To install it elsewhere, also set \`--set openeverest.namespace=<namespace OpenEverest runs in>\`.
           EOF
       - name: Create GitHub release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

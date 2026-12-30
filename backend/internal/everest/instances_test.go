@@ -45,7 +45,7 @@ func TestListInstancesMetadata(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 
 	got, err := ListInstances(context.Background(), "user-token", "main")
 	if err != nil {
@@ -84,7 +84,7 @@ func TestListInstancesEmpty(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			t.Setenv("EVEREST_API_URL", server.URL)
+			setCoreURL(t, server.URL)
 			got, err := ListInstances(context.Background(), "token", "main")
 			if err != nil || got == nil || len(got) != 0 {
 				t.Fatalf("instances = %#v, error = %v; want non-nil empty list", got, err)
@@ -106,7 +106,7 @@ func TestListInstancesIsolatesUsers(t *testing.T) {
 		}}})
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 	for _, token := range []string{"alice", "bob"} {
 		got, err := ListInstances(context.Background(), token, "main")
 		if err != nil || len(got) != 1 || got[0].Name != token {
@@ -126,7 +126,7 @@ func TestListInstancesEscapesPaths(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 	if _, err := ListInstances(context.Background(), "token", "cluster/name?#"); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestListInstancesUpstreamErrors(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				t.Setenv("EVEREST_API_URL", server.URL)
+				setCoreURL(t, server.URL)
 				got, err := ListInstances(context.Background(), "token", "main")
 				var responseErr *ResponseError
 				if got != nil || !errors.As(err, &responseErr) || responseErr.StatusCode != status || !errors.Is(err, errorKindForStatus(status)) {
@@ -186,7 +186,7 @@ func TestListInstancesInvalidResponses(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				t.Setenv("EVEREST_API_URL", server.URL)
+				setCoreURL(t, server.URL)
 				got, err := ListInstances(context.Background(), "token", "main")
 				var invalid *InvalidResponseError
 				if got != nil || !errors.As(err, &invalid) {
@@ -207,7 +207,7 @@ func (f discoveryTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestListInstancesSharedDeadline(t *testing.T) {
 	original := everestHTTPClient
 	t.Cleanup(func() { everestHTTPClient = original })
-	t.Setenv("EVEREST_API_URL", "http://everest.test")
+	setCoreURL(t, "http://openeverest.test")
 	var deadline time.Time
 	calls := 0
 	started := time.Now()
@@ -266,7 +266,7 @@ func TestListInstancesStopsOnCancellationAndTimeout(t *testing.T) {
 				<-r.Context().Done()
 			}))
 			defer server.Close()
-			t.Setenv("EVEREST_API_URL", server.URL)
+			setCoreURL(t, server.URL)
 			got, err := ListInstances(ctx, "token", "main")
 			if got != nil || !errors.Is(err, want) {
 				t.Fatalf("instances = %#v, error = %v; want %v", got, err, want)
@@ -313,7 +313,7 @@ func TestListInstancesFetchesNamespacesConcurrently(t *testing.T) {
 		fmt.Fprintf(w, `{"items":[{"metadata":{"name":"db"},"spec":{"providerRef":{"name":%q}}}]}`, namespace)
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 
 	got, err := ListInstances(context.Background(), "token", "main")
 	if err != nil {
@@ -336,7 +336,7 @@ func TestListInstancesFetchesNamespacesConcurrently(t *testing.T) {
 func TestListInstancesReadFailure(t *testing.T) {
 	original := everestHTTPClient
 	t.Cleanup(func() { everestHTTPClient = original })
-	t.Setenv("EVEREST_API_URL", "http://everest.test")
+	setCoreURL(t, "http://openeverest.test")
 	readErr := errors.New("read interrupted")
 	everestHTTPClient = &http.Client{Transport: discoveryTransport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(iotest.ErrReader(readErr)), Header: make(http.Header)}, nil

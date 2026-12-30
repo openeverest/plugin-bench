@@ -174,14 +174,18 @@ func listNamespaceInstances(ctx context.Context, token, basePath string, namespa
 }
 
 func getDiscoveryJSON(ctx context.Context, token, path string, target any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, everestAPIURL()+path, nil)
+	core, err := coreFromEnv()
+	if err != nil {
+		return &RequestError{Err: err}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, core.URL+path, nil)
 	if err != nil {
 		return &RequestError{Err: err}
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := everestHTTPClient.Do(req)
 	if err != nil {
-		return &RequestError{Err: normalizeRequestError(err)}
+		return requestError(core, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

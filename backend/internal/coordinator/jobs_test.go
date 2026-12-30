@@ -1009,6 +1009,9 @@ func TestNewBenchmarkJobBuildsRunnerManifest(t *testing.T) {
 	if token := job.Spec.Template.Spec.AutomountServiceAccountToken; token == nil || *token {
 		t.Fatal("runner must disable ServiceAccount token mounting")
 	}
+	if links := job.Spec.Template.Spec.EnableServiceLinks; links == nil || *links {
+		t.Fatal("runner must disable service links")
+	}
 	if len(job.Spec.Template.Spec.Containers) != 1 {
 		t.Fatal("Job must contain exactly one runner container")
 	}

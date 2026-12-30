@@ -75,6 +75,36 @@ func TestExtractBearerToken(t *testing.T) {
 	}
 }
 
+func TestExtractDelegatedToken(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		delegated []string
+		bearer    string
+		want      string
+	}{
+		{name: "delegated user token from core's plugin proxy", delegated: []string{"delegated"}, want: "delegated"},
+		{name: "the delegated token wins", delegated: []string{"delegated"}, bearer: "Bearer direct", want: "delegated"},
+		{name: "a direct request's bearer token", bearer: "Bearer direct", want: "direct"},
+		{name: "an empty delegated token is refused", delegated: []string{" "}, bearer: "Bearer direct"},
+		{name: "two delegated tokens are refused", delegated: []string{"one", "two"}},
+		{name: "a delegated token with spaces is refused", delegated: []string{"one two"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/api/runs", nil)
+			for _, v := range test.delegated {
+				r.Header.Add("OpenEverest-Delegated-Token", v)
+			}
+			if test.bearer != "" {
+				r.Header.Set("Authorization", test.bearer)
+			}
+			got, err := extractBearerToken(r)
+			if got != test.want || (err != nil) != (test.want == "") {
+				t.Fatalf("token=%q, error=%v, want %q", got, err, test.want)
+			}
+		})
+	}
+}
+
 func TestCreateRunDecodesRequest(t *testing.T) {
 	for _, test := range []struct {
 		name, body, contentType string

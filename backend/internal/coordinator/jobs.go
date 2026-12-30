@@ -495,6 +495,10 @@ func newBenchmarkJob(config Config, name, secretName string, input RunInput, res
 					RestartPolicy:                corev1.RestartPolicyNever,
 					ServiceAccountName:           config.RunnerServiceAccount,
 					AutomountServiceAccountToken: boolPtr(false),
+					// The runner reaches only its database target; it needs none of
+					// the variables Kubernetes injects for every Service in the
+					// namespace, which would also crowd its environment.
+					EnableServiceLinks: boolPtr(false),
 					// Meets the restricted Pod Security Standard without fixed
 					// IDs, so OpenShift can assign a UID from the namespace range.
 					SecurityContext: &corev1.PodSecurityContext{
