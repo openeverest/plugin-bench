@@ -58,6 +58,61 @@ func chartAppVersion(t *testing.T, chart string) string {
 	return version.AppVersion
 }
 
+func TestChartStampsPluginContractVersion(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("Helm is required for chart rendering checks")
+	}
+	chart := filepath.Join("..", "charts", "plugin-bench")
+	annotations := func(manifest []byte) map[string]string {
+		t.Helper()
+		data, err := kubeyaml.ToJSON(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Chart.yaml holds annotations at the top level, the Plugin in metadata.
+		var object struct {
+			Annotations map[string]string `json:"annotations"`
+			Metadata    struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal(data, &object); err != nil {
+			t.Fatal(err)
+		}
+		if object.Annotations != nil {
+			return object.Annotations
+		}
+		return object.Metadata.Annotations
+	}
+	render := func(overrides ...string) map[string]string {
+		t.Helper()
+		args := append([]string{"template", "stamp-test", chart, "--show-only", "templates/plugin-cr.yaml"}, overrides...)
+		output, err := exec.Command(helm, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("helm template: %v\n%s", err, output)
+		}
+		return annotations(output)
+	}
+
+	const versionKey, acknowledgedKey = "openeverest.io/contract-version", "openeverest.io/compatibility-acknowledged"
+	metadata, err := os.ReadFile(filepath.Join(chart, "Chart.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := annotations(metadata)[versionKey]
+	plugin := render()
+	if stamp == "" || plugin[versionKey] != stamp {
+		t.Fatalf("Plugin stamp = %q, want Chart.yaml's %q", plugin[versionKey], stamp)
+	}
+	if value, set := plugin[acknowledgedKey]; set {
+		t.Fatalf("Plugin acknowledges %q by default", value)
+	}
+	if got := render("--set-string", "compatibility.acknowledge.coreVersion=2.1.0")[acknowledgedKey]; got != "2.1.0" {
+		t.Fatalf("Plugin acknowledgement = %q, want 2.1.0", got)
+	}
+}
+
 func TestChartInstanceDiscoveryPermissions(t *testing.T) {
 	helm, err := exec.LookPath("helm")
 	if err != nil {
