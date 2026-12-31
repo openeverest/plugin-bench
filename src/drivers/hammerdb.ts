@@ -1,3 +1,5 @@
+import { postgresProviders } from './providers.js';
+
 /** Validated options for the HammerDB runner's TPROC-C workload. */
 export type HammerDBOptions = {
   warehouses: number;
@@ -19,7 +21,7 @@ export type HammerDBOptionsDraft = {
 export type HammerDBOptionField = Exclude<keyof HammerDBOptionsDraft, 'initialize'>;
 export type HammerDBOptionsErrors = Partial<Record<HammerDBOptionField, string>>;
 
-export const hammerdbPostgresProviders = ['provider-cloudnative-pg', 'provider-percona-postgresql'] as const;
+export const hammerdbPostgresProviders = postgresProviders;
 export const hammerdbMySQLProviders = ['percona-server-mysql', 'percona-xtradb-cluster'] as const;
 
 // The backend defaults initialize to false; the UI prepares a fresh dataset by
