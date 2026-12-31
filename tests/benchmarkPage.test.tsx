@@ -33,13 +33,13 @@ describe('benchmark sidebar page', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(7);
     expect(screen.queryByText('mongo')).toBeNull();
     expect(screen.getByRole('link', { name: 'Benchmark other/postgres' }).getAttribute('href'))
-      .toBe('/databases/other/postgres/performance-benchmark');
+      .toBe('/instances/other/postgres/performance-benchmark');
     expect(screen.getByRole('link', { name: 'mysql' }).getAttribute('href'))
-      .toBe('/databases/default/mysql/performance-benchmark');
+      .toBe('/instances/default/mysql/performance-benchmark');
     expect(screen.getByRole('link', { name: 'mariadb' }).getAttribute('href'))
-      .toBe('/databases/default/mariadb/performance-benchmark');
+      .toBe('/instances/default/mariadb/performance-benchmark');
     expect(screen.getByRole('link', { name: 'Benchmark default/mongodb' }).getAttribute('href'))
-      .toBe('/databases/default/mongodb/performance-benchmark');
+      .toBe('/instances/default/mongodb/performance-benchmark');
     expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/instances?k8sCluster=main', '/api/status']);
   });
 
