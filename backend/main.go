@@ -160,6 +160,11 @@ func benchmarkRegistryFromEnv() (*driver.Registry, error) {
 }
 
 func run() error {
+	core, err := everest.LocateCore(os.Getenv)
+	if err != nil {
+		return err
+	}
+	log.Printf("OpenEverest API: %s (namespace %s)", core.URL, core.Namespace)
 	config, err := coordinatorConfigFromEnv()
 	if err != nil {
 		return err

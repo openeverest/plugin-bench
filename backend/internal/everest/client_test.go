@@ -41,7 +41,7 @@ func TestGetCredentialsDefersUsabilityChecksToDriver(t *testing.T) {
 				_, _ = w.Write([]byte(body))
 			}))
 			defer server.Close()
-			t.Setenv("EVEREST_API_URL", server.URL)
+			setCoreURL(t, server.URL)
 			if credentials, err := GetCredentials(context.Background(), "token", "cluster", "namespace", "instance"); err != nil || credentials == nil {
 				t.Fatalf("client rejected a credential object before driver preparation: %v", err)
 			}
@@ -65,7 +65,7 @@ func TestGetCredentialsSuccessfulRetrieval(t *testing.T) {
 		_, _ = w.Write([]byte(`{"uri":"postgres://postgres:secret@postgres.example.com:5432/app","host":"postgres.example.com","port":"5432","username":"postgres","password":"secret","provider":"provider-cloudnative-pg","type":"postgresql"}`))
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 
 	credentials, err := GetCredentials(context.Background(), "test-token", "cluster-a", "database", "postgres")
 	if err != nil {
@@ -110,7 +110,7 @@ func TestCheckInstanceAccess(t *testing.T) {
 				_, _ = w.Write([]byte(`{"password":"must not be returned"}`))
 			}))
 			defer server.Close()
-			t.Setenv("EVEREST_API_URL", server.URL)
+			setCoreURL(t, server.URL)
 
 			err := CheckInstanceAccess(context.Background(), "test-token", "cluster-a", "database", "postgres")
 			if test.wantError == nil {
@@ -136,7 +136,7 @@ func TestGetCredentialsAuthorizationFailures(t *testing.T) {
 				http.Error(w, "upstream body password=secret", status)
 			}))
 			defer server.Close()
-			t.Setenv("EVEREST_API_URL", server.URL)
+			setCoreURL(t, server.URL)
 
 			credentials, err := GetCredentials(context.Background(), "test-token", "cluster-a", "database", "postgres")
 			if credentials != nil {
@@ -168,7 +168,7 @@ func TestGetCredentialsMissingTarget(t *testing.T) {
 		http.Error(w, "instance not found", http.StatusNotFound)
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 
 	credentials, err := GetCredentials(context.Background(), "test-token", "cluster-a", "database", "missing")
 	if credentials != nil {
@@ -194,7 +194,7 @@ func TestGetCredentialsUpstreamFailure(t *testing.T) {
 		http.Error(w, "password=secret", http.StatusBadGateway)
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 
 	credentials, err := GetCredentials(context.Background(), "test-token", "cluster-a", "database", "postgres")
 	if credentials != nil {
@@ -232,7 +232,7 @@ func TestGetCredentialsInvalidResponses(t *testing.T) {
 				_, _ = w.Write([]byte(test.body))
 			}))
 			defer server.Close()
-			t.Setenv("EVEREST_API_URL", server.URL)
+			setCoreURL(t, server.URL)
 
 			credentials, err := GetCredentials(context.Background(), "test-token", "cluster-a", "database", "postgres")
 			if credentials != nil {
@@ -268,7 +268,7 @@ func TestGetCredentialsResponseReadError(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() { everestHTTPClient = original })
-	t.Setenv("EVEREST_API_URL", "http://everest.test")
+	setCoreURL(t, "http://openeverest.test")
 
 	credentials, err := GetCredentials(context.Background(), "test-token", "cluster-a", "database", "postgres")
 	if credentials != nil {
@@ -318,7 +318,7 @@ func TestGetCredentialsTimeoutAndCancellation(t *testing.T) {
 			}))
 			defer server.Close()
 			defer close(release) // Ensure server cleanup even if an assertion fails.
-			t.Setenv("EVEREST_API_URL", server.URL)
+			setCoreURL(t, server.URL)
 			started := time.Now()
 			credentials, err := GetCredentials(ctx, "test-token", "cluster-a", "database", "postgres")
 			if time.Since(started) >= 3*time.Second {
@@ -344,7 +344,7 @@ func TestGetCredentialsReadsProviderCACertificate(t *testing.T) {
 		_, _ = w.Write([]byte(`{"uri":"mongodb://mongo:27017/admin?tls=true","type":"mongodb","ca.crt":"-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n"}`))
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 
 	credentials, err := GetCredentials(context.Background(), "test-token", "cluster-a", "databases", "mongo")
 	if err != nil || credentials == nil || credentials.CACertificate != ca {
@@ -362,7 +362,7 @@ func TestGetCredentialsReadsValkeyProviderConnection(t *testing.T) {
 		}`))
 	}))
 	defer server.Close()
-	t.Setenv("EVEREST_API_URL", server.URL)
+	setCoreURL(t, server.URL)
 
 	got, err := GetCredentials(context.Background(), "test-token", "cluster-a", "default", "cache")
 	if err != nil || got == nil || got.Type != "valkey" || got.Provider != "valkey" ||

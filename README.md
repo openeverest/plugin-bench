@@ -280,8 +280,10 @@ For local development, install:
 - Go
 - Node.js and npm
 
-An OpenEverest installation and a provider for the selected database type are
-required when running the plugin in a cluster. Sysbench matches database type
+OpenEverest 2.0.0-rc.1 or later and a provider for the selected database type
+are required when running the plugin in a cluster: the plugin registers an
+`extensions.openeverest.io/v1` Plugin and reads the `OpenEverest-Delegated-Token`
+header, which earlier previews did not serve. Sysbench matches database type
 `mysql`; the MariaDB driver matches the `mariadb` provider and uses the same runner image. A
 live benchmark against a PXC (`percona-xtradb-cluster`) instance has been
 verified. The Sysbench runner has been verified against MySQL 8.4 on Linux/ARM64
@@ -291,6 +293,33 @@ The backend Pod and runner Jobs meet the `restricted` Pod Security Standard.
 Images use numeric non-root users and no Pod sets fixed UIDs, GIDs or
 `fsGroup`, so OpenShift's default `restricted-v2` SCC can assign IDs from the
 namespace range. Runner images write only to `/tmp`.
+
+## Finding OpenEverest
+
+The backend finds OpenEverest the way the [OpenEverest extension contract](https://github.com/openeverest/openeverest/blob/main/api/contract/ENVIRONMENT.md#extensions-finding-core) says every extension does:
+
+| Variable | Chart value | Holds | When unset |
+|---|---|---|---|
+| `OPENEVEREST_URL` | `openeverest.url` | Base URL of the OpenEverest API server, scheme included | `http://openeverest-server.<namespace>.svc:8080`, OpenEverest's default Service in its namespace |
+| `OPENEVEREST_NAMESPACE` | `openeverest.namespace` | Namespace OpenEverest runs in | The plugin's own namespace (`POD_NAMESPACE`, which the chart sets from the downward API) |
+
+Plugin Hub sets both values when it installs the plugin. Installed by hand into
+the namespace OpenEverest runs in (`openeverest-system` on fresh installs,
+`everest-system` on installs migrated from v1), the plugin needs neither.
+Installed anywhere else, set `openeverest.namespace`, and `openeverest.url` too
+when OpenEverest's Service has another name or port, or serves TLS. The backend
+exits at startup when it knows no namespace, and an error reaching OpenEverest
+names the URL it used and the value to set. The backend and the benchmark Jobs
+run with `enableServiceLinks: false`, so nothing reads the variables Kubernetes
+injects for other Services.
+
+OpenEverest's plugin proxy forwards a delegated user token for every request
+from the benchmark tab, in the `OpenEverest-Delegated-Token` header; the
+backend calls the OpenEverest API with it. A request that does not come through
+the proxy, such as one through a port-forward, sends its own
+`Authorization: Bearer` token instead. The Plugin limits the delegated token
+to reading namespaces and Instances and reading Instance connection details
+(`spec.access.delegated.permissions`), within what the user may do.
 
 ## Local development
 
@@ -329,7 +358,7 @@ PostgreSQL database, for example one provisioned with OpenEverest:
    so a connection Secret in another namespace must be copied:
 
    ```bash
-   kubectl -n everest-system create secret generic plugin-bench-history \
+   kubectl -n openeverest-system create secret generic plugin-bench-history \
      --from-literal=uri='postgresql://bench:<password>@<host>:5432/benchmarks?sslmode=require'
    ```
 

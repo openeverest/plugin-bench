@@ -75,10 +75,14 @@ func TestChartInstanceDiscoveryPermissions(t *testing.T) {
 	var plugin struct {
 		Kind string `json:"kind"`
 		Spec struct {
-			Permissions []struct {
-				Verb     string `json:"verb"`
-				Resource string `json:"resource"`
-			} `json:"permissions"`
+			Access struct {
+				Delegated struct {
+					Permissions []struct {
+						Verb     string `json:"verb"`
+						Resource string `json:"resource"`
+					} `json:"permissions"`
+				} `json:"delegated"`
+			} `json:"access"`
 		} `json:"spec"`
 	}
 	if err := json.Unmarshal(data, &plugin); err != nil {
@@ -92,10 +96,10 @@ func TestChartInstanceDiscoveryPermissions(t *testing.T) {
 		{"read", "instances"}:            false,
 		{"read-connection", "instances"}: false,
 	}
-	if plugin.Kind != "Plugin" || len(plugin.Spec.Permissions) != len(want) {
+	if plugin.Kind != "Plugin" || len(plugin.Spec.Access.Delegated.Permissions) != len(want) {
 		t.Fatalf("unexpected Plugin permission shape: %s", output)
 	}
-	for _, permission := range plugin.Spec.Permissions {
+	for _, permission := range plugin.Spec.Access.Delegated.Permissions {
 		key := permissionKey{permission.Verb, permission.Resource}
 		seen, exists := want[key]
 		if !exists || seen {
