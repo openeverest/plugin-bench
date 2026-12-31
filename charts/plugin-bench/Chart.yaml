@@ -4,3 +4,8 @@ description: Helm chart for the OpenEverest Performance Benchmark plugin
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
+annotations:
+  # The OpenEverest release this plugin is built and tested against, which
+  # Plugin Hub checks before installing it. Move it with OPENEVEREST_VERSION in
+  # dev/Tiltfile and dev/.env.example.
+  openeverest.io/contract-version: 2.0.0-rc.1

@@ -57,10 +57,10 @@ describe('instance navigation', () => {
   });
 
   it('links to the existing benchmark tab and encodes each route segment', () => {
-    expect(benchmarkInstanceHref(pg, 'main')).toBe('/databases/default/db/performance-benchmark');
-    expect(benchmarkInstanceHref(mongo, 'main')).toBe('/databases/default/mongo/performance-benchmark');
+    expect(benchmarkInstanceHref(pg, 'main')).toBe('/instances/default/db/performance-benchmark');
+    expect(benchmarkInstanceHref(mongo, 'main')).toBe('/instances/default/mongo/performance-benchmark');
     expect(benchmarkInstanceHref({ ...pg, namespace: 'a/b', name: 'db ?#%' }, 'main'))
-      .toBe('/databases/a%2Fb/db%20%3F%23%25/performance-benchmark');
+      .toBe('/instances/a%2Fb/db%20%3F%23%25/performance-benchmark');
   });
 
   it('refuses cross-cluster links', () => {

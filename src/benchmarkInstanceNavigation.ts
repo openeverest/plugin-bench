@@ -48,5 +48,5 @@ export function benchmarkInstanceHref(instance: BenchmarkInstance, currentCluste
   if (!currentCluster.trim() || instance.k8sCluster !== currentCluster) {
     throw new Error('Cannot navigate to an instance in another Kubernetes cluster.');
   }
-  return `/databases/${routeSegment(instance.namespace)}/${routeSegment(instance.name)}/performance-benchmark`;
+  return `/instances/${routeSegment(instance.namespace)}/${routeSegment(instance.name)}/performance-benchmark`;
 }

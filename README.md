@@ -345,6 +345,17 @@ Set `BENCH_STORAGE=postgresql` in `dev/.env` to deploy a disposable PostgreSQL
 and store run history there, which lets you exercise persistence and restart
 recovery locally. Its data is lost when that Pod is replaced.
 
+### Moving to a new OpenEverest release
+
+The chart is stamped with the OpenEverest release the plugin is built against:
+`openeverest.io/contract-version` in `Chart.yaml`, which the chart also writes on
+the `Plugin`. Plugin Hub reads it to tell whether a release works with the
+cluster. Update it together with `OPENEVEREST_VERSION` in `dev/.env.example` and
+`dev/Tiltfile`. For a patch release, keep the stamp of its minor release. To run
+the plugin on an OpenEverest release it isn't
+[compatible](https://openeverest.io/docs/next/extend/compatibility/) with, set
+`compatibility.acknowledge.coreVersion` to that release.
+
 ## Run history storage
 
 By default, run history lives in backend memory: it is lost on restart and
